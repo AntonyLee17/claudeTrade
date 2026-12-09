@@ -89,13 +89,20 @@ python main.py backtest --tickers AAPL,NVDA,PKN.WA --period 10y
 
 ## Rozmowa z botem w Telegramie
 
-Napisz do swojego bota w Telegramie:
+**Pisz normalnie, jak do analityka.** Claude sam uruchamia potrzebne narzędzia (analiza spółki, newsy,
+skan rynku, sytuacja na świecie, dziennik) i odpowiada po polsku. Pamięta kilka ostatnich wiadomości,
+więc możesz dopytywać („a orlen?”, „a co z newsami?”). Po 30 minutach przerwy zaczyna od nowa, `/nowa` resetuje od razu.
+Przykłady: „co sądzisz o orlenie?”, „czy to dobry moment na nvidię?”, „co ciekawego dziś na GPW?”, „jak idą moje sygnały?”.
+Wymaga `ANTHROPIC_API_KEY`; rozmowa używa modelu `CLAUDE_MODEL`. Bez klucza działa jak dawniej (komendy i same nazwy spółek).
+
+Skróty, które działają zawsze:
 
 | Wiadomość | Co dostajesz |
 |---|---|
 | `/analiza NVDA` | analiza spółki: ocena techniczna, składowe, trend, newsy (Claude) i plan z SL/TP, jeśli jest sygnał |
 | `/analiza AAPL PKN.WA SAP.DE` | do 5 spółek naraz |
-| `orlen`, `cd projekt`, `NVDA` | sama nazwa albo ticker działa jak `/analiza` |
+| `orlen`, `cd projekt`, `NVDA` | bez klucza Claude: sama nazwa albo ticker działa jak `/analiza` |
+| `/nowa` | zacznij rozmowę od nowa |
 | `/rynek pl` | skan całego rynku: `us`, `us_full`, `pl`, `de` |
 | `/newsy TSLA` | najnowsze nagłówki o spółce z oceną |
 | `/wyniki` | dziennik: ile zarobiły wysłane sygnały |
