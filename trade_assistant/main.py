@@ -201,30 +201,45 @@ def scan_scheduler() -> None:
         time.sleep(60)
 
 
-def ensure_desktop_shortcut() -> None:
-    """Windows: raz tworzy na pulpicie ikonę "claudeTrade", która otwiera panel jak aplikację."""
+def ensure_desktop_shortcut(force: bool = False) -> tuple[bool, str]:
+    """Windows: tworzy na pulpicie ikonę "claudeTrade", która otwiera panel jak aplikację.
+    Automatycznie raz (tryb serve); `python main.py ikona` tworzy ją od nowa i pokazuje wynik."""
     import os
     import subprocess
 
     marker = Path(settings.output_dir) / "shortcut_done.txt"
-    if os.name != "nt" or marker.exists():
-        return
+    if os.name != "nt":
+        return False, "Ikona na pulpicie działa tylko na Windowsie."
+    if marker.exists() and not force:
+        return True, "Ikona była już utworzona."
     here = Path(__file__).resolve().parent
+    target, icon = here / "claudeTrade.bat", here / "assets" / "claudetrade.ico"
+    if not target.exists():
+        return False, f"Brak pliku {target} - najpierw zaktualizuj bota (python update.py)."
+    q = lambda p: str(p).replace("'", "''")  # noqa: E731 - cudzysłów w ścieżce dla PowerShella
     ps = (
         "$d=[Environment]::GetFolderPath('Desktop');"
-        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'claudeTrade.lnk'));"
-        f"$s.TargetPath='{here / 'claudeTrade.bat'}';$s.WorkingDirectory='{here}';"
-        f"$s.IconLocation='{here / 'assets' / 'claudetrade.ico'}';$s.WindowStyle=7;"
-        "$s.Description='claudeTrade - panel sygnałów i newsów';$s.Save()"
+        "$l=Join-Path $d 'claudeTrade.lnk';"
+        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($l);"
+        f"$s.TargetPath='{q(target)}';$s.WorkingDirectory='{q(here)}';"
+        + (f"$s.IconLocation='{q(icon)},0';" if icon.exists() else "")
+        + "$s.WindowStyle=7;$s.Description='claudeTrade - panel sygnalow i newsow';$s.Save();Write-Output $l"
     )
     try:
-        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
-                       check=True, timeout=30, capture_output=True)
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text("ok")
-        log.info("Utworzono ikonę claudeTrade na pulpicie")
+        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+                           timeout=60, capture_output=True, text=True, errors="replace")
     except Exception as exc:  # noqa: BLE001
-        log.warning("Nie udało się utworzyć ikony na pulpicie: %s", exc)
+        return False, f"Nie udało się uruchomić PowerShella: {exc}"
+    if r.returncode != 0:
+        return False, f"PowerShell zgłosił błąd: {(r.stderr or r.stdout).strip()[:500]}"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("ok")
+    return True, f"Utworzono ikonę: {r.stdout.strip()}"
+
+
+def cmd_icon() -> None:
+    ok, msg = ensure_desktop_shortcut(force=True)
+    print(("✅ " if ok else "❌ ") + msg)
 
 
 def cmd_serve() -> None:
@@ -239,7 +254,8 @@ def cmd_serve() -> None:
     threading.Thread(target=scan_scheduler, name="skan", daemon=True).start()
     threading.Thread(target=update_watcher, name="aktualizacje", daemon=True).start()
     dashboard.start(settings, _analyst())
-    ensure_desktop_shortcut()
+    ok, msg = ensure_desktop_shortcut()
+    (log.info if ok else log.warning)("Ikona na pulpicie: %s", msg)
     notifier.send_telegram(
         f"🟢 Bot działa na komputerze.\n• pisz do mnie normalnie, np. „co sądzisz o orlenie?”\n• newsy co {settings.news_interval_min} min\n"
         f"• sygnały LONG/SHORT w dni robocze o {settings.scan_time}\n• sam się aktualizuję, gdy jest nowa wersja\n"
@@ -281,7 +297,7 @@ def cmd_backtest(tickers: list[str] | None, period: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["scan", "run", "news", "bot", "wyniki", "serve", "backtest"])
+    p.add_argument("command", choices=["scan", "run", "news", "bot", "wyniki", "serve", "backtest", "ikona"])
     p.add_argument("--once", action="store_true", help="news/bot: tylko jeden cykl")
     p.add_argument("--tickers", help="lista tickerów po przecinku (backtest)")
     p.add_argument("--period", default="5y", help="okres backtestu, np. 3y, 5y, 10y")
@@ -309,6 +325,8 @@ def main(argv: list[str] | None = None) -> int:
         cmd_results()
     elif args.command == "serve":
         cmd_serve()
+    elif args.command == "ikona":
+        cmd_icon()
     else:
         cmd_backtest(args.tickers.split(",") if args.tickers else None, args.period)
     return 0
