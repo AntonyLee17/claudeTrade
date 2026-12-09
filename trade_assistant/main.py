@@ -1,0 +1,120 @@
+"""AI Trade Assistant - skaner sygnałów LONG/SHORT dla akcji (XTB: USA, GPW, Niemcy).
+
+Użycie:
+  python main.py scan                 # jednorazowy skan + alert
+  python main.py run                  # tryb autonomiczny: skan co LOOP_MINUTES minut
+  python main.py backtest             # test strategii na historii
+  python main.py backtest --tickers AAPL,PKN.WA
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from assistant import backtest, data, notifier, scanner, sentiment
+from assistant.config import settings
+from assistant.universe import BENCHMARKS, build_universe, market_of
+
+log = logging.getLogger("trade_assistant")
+
+
+def _analyst():
+    return sentiment.ClaudeAnalyst(settings.claude_model) if settings.use_claude and settings.use_news else None
+
+
+def _already_sent(res: scanner.ScanResult) -> list:
+    """Nie wysyłaj ponownie tego samego sygnału tego samego dnia."""
+    state_file = Path(settings.output_dir) / "sent_today.json"
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    state = {}
+    if state_file.exists():
+        state = json.loads(state_file.read_text())
+    sent = set(state.get(today, []))
+    fresh = [s for s in res.signals if f"{s.ticker}:{s.direction}" not in sent]
+    sent |= {f"{s.ticker}:{s.direction}" for s in fresh}
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(json.dumps({today: sorted(sent)}))
+    return fresh
+
+
+def cmd_scan(only_new: bool = False) -> scanner.ScanResult:
+    res = scanner.scan(settings, analyst=_analyst())
+    paths = notifier.save(res, settings.output_dir)
+    if only_new:
+        res.signals = _already_sent(res)
+    text = notifier.format_report(res)
+    print(text)
+    if res.signals or not only_new:
+        if notifier.send_telegram(text, settings.telegram_token, settings.telegram_chat_id):
+            log.info("Wysłano alert na Telegram")
+    log.info("Raport: %s", paths["html"])
+    return res
+
+
+def cmd_run() -> None:
+    log.info("Tryb autonomiczny: skan co %d min. Ctrl+C aby zatrzymać.", settings.loop_minutes)
+    while True:
+        try:
+            cmd_scan(only_new=True)
+        except Exception:  # noqa: BLE001 - bot ma działać dalej mimo pojedynczego błędu
+            log.exception("Błąd skanu - ponowię w następnym cyklu")
+        time.sleep(settings.loop_minutes * 60)
+
+
+def cmd_backtest(tickers: list[str] | None, period: str) -> None:
+    universe = {t: market_of(t) for t in tickers} if tickers else build_universe(settings.markets, settings.extra_tickers)
+    benches = {m: BENCHMARKS[m] for m in set(universe.values()) if m in BENCHMARKS}
+    frames = data.download(list(universe) + list(benches.values()), period, settings.interval)
+    all_trades = []
+    for t, m in universe.items():
+        if t not in frames:
+            continue
+        b = frames.get(benches.get(m, ""))
+        bret = b["Close"].pct_change(60) if b is not None else None
+        all_trades += backtest.backtest_ticker(t, frames[t], settings, bret)
+    stats = backtest.summarize(all_trades)
+    print(f"\nBacktest {period}, {len(universe)} spółek, próg {settings.signal_threshold}, "
+          f"SL {settings.atr_stop_mult}xATR, R:R 1:{settings.reward_risk}")
+    print(json.dumps(stats, ensure_ascii=False, indent=2))
+    if all_trades:
+        out = Path(settings.output_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        path = out / "backtest_trades.csv"
+        with path.open("w", encoding="utf-8") as f:
+            f.write("ticker,direction,entry_date,exit_date,entry,exit,R,pct,reason\n")
+            for tr in all_trades:
+                f.write(f"{tr.ticker},{tr.direction},{tr.entry_date},{tr.exit_date},{tr.entry},{tr.exit},"
+                        f"{tr.r_multiple},{tr.pct},{tr.reason}\n")
+        print(f"Wszystkie transakcje: {path}")
+        if stats.get("sredni_R", 0) <= 0:
+            print("\n⚠️  Strategia na tych danych NIE zarabia. Zmień parametry zanim zaryzykujesz pieniądze.")
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("command", choices=["scan", "run", "backtest"])
+    p.add_argument("--tickers", help="lista tickerów po przecinku (backtest)")
+    p.add_argument("--period", default="5y", help="okres backtestu, np. 3y, 5y, 10y")
+    p.add_argument("-v", "--verbose", action="store_true")
+    args = p.parse_args(argv)
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
+    for noisy in ("yfinance", "urllib3", "httpx", "peewee"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+    if args.command == "scan":
+        cmd_scan()
+    elif args.command == "run":
+        cmd_run()
+    else:
+        cmd_backtest(args.tickers.split(",") if args.tickers else None, args.period)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

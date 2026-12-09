@@ -1,0 +1,42 @@
+name: Trade signals
+
+# Autonomiczny skan bez własnego serwera: GitHub uruchamia bota w dni robocze
+# po zamknięciu sesji w USA (świece dzienne z USA, GPW i Niemiec są już zamknięte).
+on:
+  schedule:
+    - cron: "40 21 * * 1-5"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: trade_assistant
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: trade_assistant/requirements.txt
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q tests
+      - name: Skan i alert
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          MARKETS: ${{ vars.MARKETS || 'us,pl,de' }}
+          ACCOUNT_SIZE: ${{ vars.ACCOUNT_SIZE || '10000' }}
+        run: python main.py scan
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: signals-report
+          path: trade_assistant/output/
+          retention-days: 30
