@@ -1,0 +1,107 @@
+# AI Trade Assistant: sygnały LONG / SHORT dla akcji (XTB)
+
+Bot samodzielnie przegląda około 200 spółek z USA, GPW i Niemiec. Wybiera te z najmocniejszymi sygnałami LONG lub SHORT i sprawdza newsy, Reddita oraz sytuację na świecie. Potem wysyła alert z ceną wejścia, Stop Lossem, Take Profitem i wielkością pozycji.
+
+> ⚠️ **To narzędzie do analizy, nie gwarancja zysku ani porada inwestycyjna.** Zanim zaryzykujesz pieniądze, zrób backtest i przez kilka tygodni porównuj sygnały z rynkiem na koncie demo XTB.
+
+## Jak to działa
+
+```
+ ┌─────────────┐   ┌────────────────────┐   ┌──────────────────┐   ┌──────────────┐
+ │ Yahoo       │ → │ Analiza techniczna │ → │ Newsy + Reddit + │ → │ SL / TP /    │ → Telegram
+ │ Finance     │   │ ocena -100..+100   │   │ sytuacja na      │   │ wielkość     │   + raport HTML
+ │ (~200 spółek)│  │ dla każdej spółki  │   │ świecie (Claude) │   │ pozycji      │
+ └─────────────┘   └────────────────────┘   └──────────────────┘   └──────────────┘
+```
+
+1. **Filtr płynności:** odrzuca spółki tanie i mało handlowane.
+2. **Ocena techniczna** (od -100 do +100):
+
+   | Element | Waga | Co mierzy |
+   |---|---|---|
+   | Trend | 30 | cena względem EMA50 i EMA200 |
+   | Momentum | 25 | MACD i RSI |
+   | Wybicie | 20 | przebicie 20-sesyjnego maksimum lub minimum |
+   | Wolumen | 10 | czy ruch potwierdza duży obrót |
+   | Siła względna | 15 | spółka na tle indeksu (S&P 500, WIG20, DAX) |
+
+   Gdy rynek jest bez trendu (ADX < 18), ocena jest osłabiana. LONG pojawia się tylko powyżej EMA200, a SHORT tylko poniżej niej, więc bot nie gra przeciwko głównemu trendowi.
+3. **Newsy i social media:**
+   - Źródła: Yahoo Finance, Google News i Reddit.
+   - Claude czyta nagłówki i ocenia ich wpływ na kurs.
+   - Osobno ocenia **sytuację na świecie**: Fed, cła, geopolitykę, recesję. Ta ocena wzmacnia albo osłabia wszystkie sygnały.
+   - Bardzo złe newsy blokują sygnał LONG, a bardzo dobre blokują SHORT.
+4. **Ryzyko:**
+   - SL = 1,5 × ATR, TP = 2 × ryzyko, czyli R:R 1:2.
+   - Wielkość pozycji jest liczona tak, żeby strata na SL wyniosła 1% kapitału.
+   - Kurs walut jest przeliczany na PLN.
+   - Bot uwzględnia akcje ułamkowe XTB.
+
+## Instalacja
+
+Potrzebny jest Python 3.10 lub nowszy.
+
+```bash
+cd trade_assistant
+pip install -r requirements.txt
+cp .env.example .env      # uzupełnij ustawienia
+```
+
+## Użycie
+
+```bash
+python main.py scan        # jednorazowy skan: wynik w konsoli, output/report.html i na Telegramie
+python main.py run         # tryb autonomiczny: skan co LOOP_MINUTES, każdy sygnał wysyłany raz dziennie
+python main.py backtest    # test strategii na 5 latach historii
+python main.py backtest --tickers AAPL,NVDA,PKN.WA --period 10y
+```
+
+## Alerty na Telegram (5 minut)
+
+1. W Telegramie napisz do **@BotFather** komendę `/newbot` i skopiuj token.
+2. Napisz cokolwiek do swojego nowego bota.
+3. Otwórz `https://api.telegram.org/bot<TOKEN>/getUpdates` i odczytaj `chat.id`.
+4. Wpisz oba w `.env`: `TELEGRAM_BOT_TOKEN` i `TELEGRAM_CHAT_ID`.
+
+## Claude (analiza newsów)
+
+Bez klucza bot też działa, ale używa prostej analizy słownikowej. Żeby newsy oceniał Claude:
+
+```bash
+ant auth login            # albo ustaw ANTHROPIC_API_KEY w .env
+```
+
+Klucz utworzysz na https://platform.claude.com. Koszt to zwykle kilka centów za skan, bo Claude analizuje tylko najlepszych kandydatów, a nie wszystkie spółki.
+
+## W pełni autonomicznie, bez własnego komputera (GitHub Actions)
+
+Plik `.github/workflows/trade-signals.yml` uruchamia skan w dni robocze o 21:40 UTC, czyli po zamknięciu sesji w USA. Raport zapisuje się w zakładce *Actions → Artifacts*. Konfiguracja:
+
+1. W repozytorium wejdź w **Settings → Secrets and variables → Actions → New repository secret** i dodaj: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `ANTHROPIC_API_KEY` (opcjonalnie).
+2. Opcjonalnie dodaj w zakładce *Variables* wartości `MARKETS` i `ACCOUNT_SIZE`.
+3. Workflow musi być na domyślnej gałęzi repozytorium (main). Ręcznie uruchomisz go przez *Actions → Trade signals → Run workflow*.
+
+## Najważniejsze ustawienia (.env)
+
+| Zmienna | Domyślnie | Opis |
+|---|---|---|
+| `MARKETS` | `us,pl,de` | `us_full` = całe S&P 500 |
+| `EXTRA_TICKERS` | - | własne spółki, np. `PLTR,CDR.WA,RHM.DE` |
+| `INTERVAL` | `1d` | `1d` swing, `1h` daytrading |
+| `SIGNAL_THRESHOLD` | `55` | wyżej = mniej sygnałów, ale mocniejszych |
+| `ALLOW_SHORT` | `true` | SHORT na XTB wymaga **CFD na akcje** (zwykłych akcji nie da się sprzedać na krótko) |
+| `ACCOUNT_SIZE` | `10000` | kapitał w PLN |
+| `RISK_PER_TRADE_PCT` | `1` | maksymalna strata na transakcję (% kapitału) |
+
+## Ograniczenia, o których musisz wiedzieć
+
+- **XTB nie ma już publicznego API**, więc bot tylko podaje sygnały, a zlecenia składasz ręcznie w xStation. Dane pochodzą z Yahoo Finance i mogą się minimalnie różnić od kursów XTB (spread).
+- Backtest nie uwzględnia newsów, bo nie ma archiwum nagłówków. Mierzy tylko część techniczną.
+- CFD to dźwignia i opłaty swapowe za trzymanie pozycji przez noc. Przy SHORT na CFD licz się z kosztem swapu.
+- Skan w trakcie sesji używa jeszcze niezamkniętej świecy dziennej. Najbardziej wiarygodny jest skan po zamknięciu sesji.
+
+## Testy
+
+```bash
+python -m pytest -q tests
+```

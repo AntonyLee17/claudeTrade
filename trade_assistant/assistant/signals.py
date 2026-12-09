@@ -1,0 +1,127 @@
+"""Silnik sygnałów LONG / SHORT.
+
+Każda świeca dostaje ocenę (score) od -100 (mocny SHORT) do +100 (mocny LONG),
+złożoną z pięciu niezależnych elementów:
+
+  trend      (max 30) - położenie ceny względem EMA50 / EMA200
+  momentum   (max 25) - MACD + RSI
+  wybicie    (max 20) - wybicie 20-dniowego maksimum / minimum (kanał Donchiana)
+  wolumen    (max 10) - potwierdzenie ruchu podwyższonym wolumenem
+  siła wzgl. (max 15) - zachowanie spółki na tle indeksu (60 sesji)
+
+Brak trendu (ADX < 18) osłabia ocenę o 40%.
+Ta sama funkcja liczy sygnały w skanerze i w backteście, więc wyniki są porównywalne.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+
+import numpy as np
+import pandas as pd
+
+from .indicators import add_indicators
+
+
+def score_frame(df: pd.DataFrame, bench_ret60: pd.Series | None = None) -> pd.DataFrame:
+    """Dodaje kolumny z oceną do ramki z danymi (wektorowo, dla całej historii)."""
+    d = add_indicators(df)
+    c = d["Close"]
+
+    trend = (
+        np.sign(c - d["ema200"]) * 10
+        + np.sign(d["ema50"] - d["ema200"]) * 10
+        + np.sign(c - d["ema50"]) * 10
+    )
+
+    hist_rising = d["macd_hist"] > d["macd_hist"].shift()
+    macd_pts = np.where(
+        (d["macd_hist"] > 0) & hist_rising, 15,
+        np.where((d["macd_hist"] < 0) & ~hist_rising, -15, np.sign(d["macd_hist"]) * 5),
+    )
+    r = d["rsi"]
+    rsi_pts = np.select(
+        [r > 78, r >= 55, r < 22, r <= 45],
+        [-5, 10, 5, -10],
+        default=0,
+    )
+    momentum = pd.Series(macd_pts, index=d.index) + pd.Series(rsi_pts, index=d.index)
+
+    breakout = np.where(c > d["hh20"], 20, np.where(c < d["ll20"], -20, 0))
+
+    candle_dir = np.sign(c - d["Open"])
+    volume = np.where(d["vol_ratio"] > 1.5, candle_dir * 10, 0)
+
+    if bench_ret60 is not None:
+        rel = (d["ret60"] - bench_ret60.reindex(d.index).ffill()).fillna(0)
+    else:
+        rel = d["ret60"].fillna(0)
+    rel_strength = (rel / 0.10).clip(-1, 1) * 15
+
+    raw = trend + momentum + breakout + volume + rel_strength
+    raw = raw.where(d["adx"] >= 18, raw * 0.6)
+
+    d["sc_trend"] = trend
+    d["sc_momentum"] = momentum
+    d["sc_breakout"] = breakout
+    d["sc_volume"] = volume
+    d["sc_rel"] = rel_strength.round(1)
+    d["score"] = raw.clip(-100, 100).round(1)
+    # bez pełnej historii EMA200 ocena jest niewiarygodna
+    d.loc[d.index[: min(200, len(d))], "score"] = np.nan
+    return d
+
+
+def direction_from_score(score: float, close: float, ema200: float, threshold: float, allow_short: bool) -> str | None:
+    if np.isnan(score):
+        return None
+    if score >= threshold and close > ema200:
+        return "LONG"
+    if allow_short and score <= -threshold and close < ema200:
+        return "SHORT"
+    return None
+
+
+@dataclass
+class Signal:
+    ticker: str
+    market: str
+    direction: str
+    score: float  # ocena techniczna
+    final_score: float  # po uwzględnieniu newsów i sytuacji rynkowej
+    price: float
+    stop_loss: float
+    take_profit: float
+    atr: float
+    rsi: float
+    adx: float
+    position_size: float
+    risk_amount: float
+    date: str
+    reasons: list[str] = field(default_factory=list)
+    news_score: float | None = None
+    news_summary: str = ""
+    headlines: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def explain(row: pd.Series, direction: str) -> list[str]:
+    """Krótkie, czytelne uzasadnienie sygnału."""
+    s = 1 if direction == "LONG" else -1
+    out = []
+    if row["sc_trend"] * s >= 20:
+        out.append("trend " + ("wzrostowy (cena > EMA50 > EMA200)" if s > 0 else "spadkowy (cena < EMA50 < EMA200)"))
+    if row["sc_breakout"] * s > 0:
+        out.append("wybicie 20-sesyjnego " + ("maksimum" if s > 0 else "minimum"))
+    if row["sc_momentum"] * s >= 15:
+        out.append(f"momentum MACD {'rośnie' if s > 0 else 'spada'}, RSI {row['rsi']:.0f}")
+    if row["sc_volume"] * s > 0:
+        out.append(f"wolumen {row['vol_ratio']:.1f}x średniej")
+    if row["sc_rel"] * s >= 7:
+        out.append(("silniejsza" if s > 0 else "słabsza") + " od indeksu (60 sesji)")
+    if (s > 0 and row["rsi"] > 78) or (s < 0 and row["rsi"] < 22):
+        out.append(f"UWAGA: RSI {row['rsi']:.0f} - rynek mocno rozgrzany, rozważ wejście na korekcie")
+    if row["adx"] >= 25:
+        out.append(f"silny trend (ADX {row['adx']:.0f})")
+    return out

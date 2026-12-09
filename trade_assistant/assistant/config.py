@@ -1,0 +1,87 @@
+"""Ustawienia bota. Wszystko można nadpisać zmiennymi środowiskowymi lub plikiem .env."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+def _load_dotenv(path: Path) -> None:
+    """Minimalny loader .env (bez dodatkowej zależności)."""
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+_load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+
+
+def _env(name: str, default):
+    raw = os.environ.get(name)
+    if raw is None or raw == "":
+        return default
+    if isinstance(default, bool):
+        return raw.lower() in ("1", "true", "yes", "tak", "on")
+    if isinstance(default, int):
+        return int(raw)
+    if isinstance(default, float):
+        return float(raw)
+    return raw
+
+
+@dataclass
+class Settings:
+    # --- Rynki do skanowania: us, pl, de (rozdzielone przecinkami) ---
+    markets: list[str] = field(
+        default_factory=lambda: [m.strip() for m in _env("MARKETS", "us,pl,de").split(",") if m.strip()]
+    )
+    # Dodatkowe tickery (format Yahoo, np. "PLTR,CDR.WA,SAP.DE")
+    extra_tickers: list[str] = field(
+        default_factory=lambda: [t.strip() for t in _env("EXTRA_TICKERS", "").split(",") if t.strip()]
+    )
+
+    # --- Dane ---
+    interval: str = _env("INTERVAL", "1d")  # 1d = swing; 1h = daytrading
+    history_period: str = _env("HISTORY_PERIOD", "2y")
+
+    # --- Filtry płynności (odrzucamy martwe spółki) ---
+    min_price: float = _env("MIN_PRICE", 2.0)
+    min_avg_turnover: float = _env("MIN_AVG_TURNOVER", 2_000_000.0)  # średni obrót dzienny w walucie notowań
+
+    # --- Sygnały ---
+    signal_threshold: int = _env("SIGNAL_THRESHOLD", 55)  # |score| >= próg => sygnał
+    allow_short: bool = _env("ALLOW_SHORT", True)  # SHORT na XTB = CFD na akcje
+    max_signals: int = _env("MAX_SIGNALS", 15)
+
+    # --- Ryzyko ---
+    account_size: float = _env("ACCOUNT_SIZE", 10_000.0)
+    risk_per_trade_pct: float = _env("RISK_PER_TRADE_PCT", 1.0)
+    atr_stop_mult: float = _env("ATR_STOP_MULT", 1.5)
+    reward_risk: float = _env("REWARD_RISK", 2.0)
+
+    # --- Newsy / sentyment ---
+    use_news: bool = _env("USE_NEWS", True)
+    use_reddit: bool = _env("USE_REDDIT", True)
+    news_max_age_hours: int = _env("NEWS_MAX_AGE_HOURS", 72)
+    sentiment_weight: float = _env("SENTIMENT_WEIGHT", 20.0)  # max wpływ newsów na score (+/-)
+    block_on_strong_news: int = _env("BLOCK_ON_STRONG_NEWS", 60)  # silne newsy przeciwne => blokada sygnału
+
+    # --- Claude (opcjonalnie; bez klucza działa analiza słownikowa) ---
+    claude_model: str = _env("CLAUDE_MODEL", "claude-opus-5-5")
+    use_claude: bool = _env("USE_CLAUDE", True)
+
+    # --- Alerty ---
+    telegram_token: str = _env("TELEGRAM_BOT_TOKEN", "")
+    telegram_chat_id: str = _env("TELEGRAM_CHAT_ID", "")
+
+    # --- Tryb autonomiczny ---
+    loop_minutes: int = _env("LOOP_MINUTES", 60)
+    output_dir: str = _env("OUTPUT_DIR", str(Path(__file__).resolve().parent.parent / "output"))
+
+
+settings = Settings()
