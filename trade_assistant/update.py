@@ -24,8 +24,8 @@ HERE = Path(__file__).resolve().parent
 VERSION_FILE = HERE / "output" / "version.txt"
 DEFAULT_REPO = "AntonyLee17/claudeTrade"
 # start_bot.bat celowo pomijamy: Windows czyta go w trakcie działania, podmiana mogłaby go popsuć
-APP_FILES = ["main.py", "update.py", "requirements.txt", "README.md", ".env.example"]
-APP_DIRS = ["assistant", "tests"]
+APP_FILES = ["main.py", "update.py", "requirements.txt", "README.md", ".env.example", "claudeTrade.bat"]
+APP_DIRS = ["assistant", "tests", "assets"]
 UA = {"User-Agent": "claudeTrade-updater"}
 
 

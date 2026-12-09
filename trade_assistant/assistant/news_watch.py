@@ -383,6 +383,28 @@ def merge_same_events(items: list[NewsItem]) -> list[NewsItem]:
     return out
 
 
+FEED_KEEP = 200
+
+
+def record_feed(output_dir: str, items: list[NewsItem], sent_ids: set[str]) -> None:
+    """Ostatnie ocenione newsy dla panelu na komputerze (output/news_feed.json), najnowsze pierwsze."""
+    path = Path(output_dir) / "news_feed.json"
+    try:
+        feed = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    except (json.JSONDecodeError, OSError):
+        feed = []
+    known = {f["id"]: f for f in feed}
+    now = time.time()
+    for it in items:
+        d = asdict(it)
+        d["alert"] = it.id in sent_ids or known.get(it.id, {}).get("alert", False)
+        d["checked_at"] = now
+        known[it.id] = d
+    feed = sorted(known.values(), key=lambda f: f.get("published", 0), reverse=True)[:FEED_KEEP]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(feed, ensure_ascii=False), encoding="utf-8")
+
+
 def active_signals(output_dir: str, journal_path: str = "") -> dict[str, str]:
     """Spółki, na które masz sygnał - żeby ostrzegać, gdy news dotyczy Twojej pozycji.
 
@@ -462,4 +484,6 @@ def check_once(cfg, analyst, watchlist: list[str]) -> list[NewsItem]:
     pending.items = keep
     pending.mark_sent(send)
     pending.save()
+    verify_items([it for it in candidates if not it.status], heads)  # status także dla mniej ważnych (bez Claude'a)
+    record_feed(cfg.output_dir, candidates + keep, {it.id for it in send})
     return sorted(send, key=lambda i: i.importance, reverse=True)

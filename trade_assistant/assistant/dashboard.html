@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>claudeTrade</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel2: #1d212a; --line: #2a2f3a; --text: #e6e8ec; --muted: #8b93a3;
+    --long: #22c55e; --long-bg: rgba(34,197,94,.12); --short: #ef4444; --short-bg: rgba(239,68,68,.12);
+    --warn: #f59e0b; --info: #3b82f6; --accent: #d97757;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line);
+           position: sticky; top: 0; background: var(--bg); z-index: 5; flex-wrap: wrap; }
+  .logo { font-weight: 700; font-size: 18px; letter-spacing: .2px; }
+  .logo span { color: var(--accent); }
+  .pills { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill { background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; color: var(--muted); font-size: 12px; }
+  .pill b { color: var(--text); font-weight: 600; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--long); margin-right: 6px; }
+  .dot.off { background: var(--short); }
+  .clock { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .indices { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; padding: 14px 20px 0; }
+  .idx { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .idx .n { color: var(--muted); font-size: 12px; }
+  .idx .p { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .up { color: var(--long); } .down { color: var(--short); }
+  main { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(340px, 1fr); gap: 16px; padding: 16px 20px 24px; }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; }
+  h2 { margin: 0 0 10px; font-size: 14px; font-weight: 600; display: flex; align-items: baseline; gap: 10px; }
+  h2 small { color: var(--muted); font-weight: 400; font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  tr.row { cursor: pointer; } tr.row:hover td { background: var(--panel2); }
+  tr.detail td { background: var(--panel2); color: var(--muted); font-size: 13px; }
+  .num { text-align: right; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; }
+  .LONG { color: var(--long); background: var(--long-bg); } .SHORT { color: var(--short); background: var(--short-bg); }
+  .tk { font-weight: 600; }
+  .bar { position: relative; height: 8px; width: 140px; background: var(--panel2); border-radius: 4px; overflow: hidden; }
+  .bar .mid { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--muted); opacity: .6; }
+  .bar .fill { position: absolute; top: 0; bottom: 0; }
+  .bar-lbl { display: flex; justify-content: space-between; width: 140px; font-size: 10px; color: var(--muted); }
+  .empty { color: var(--muted); padding: 10px 2px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin-bottom: 10px; }
+  .stat { background: var(--panel2); border-radius: 8px; padding: 8px 10px; }
+  .stat .n { color: var(--muted); font-size: 12px; } .stat .v { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .filters { display: flex; gap: 6px; margin-left: auto; }
+  .filters button, .quick button { background: var(--panel2); color: var(--muted); border: 1px solid var(--line); border-radius: 6px;
+                                   padding: 3px 9px; font-size: 12px; cursor: pointer; }
+  .filters button.on { color: var(--text); border-color: var(--accent); }
+  .news { max-height: 560px; overflow-y: auto; margin: 0 -6px; padding: 0 6px; }
+  .item { border-bottom: 1px solid var(--line); padding: 9px 0; }
+  .item .top { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+  .item .imp { font-weight: 700; color: var(--text); background: var(--panel2); border-radius: 5px; padding: 0 6px; }
+  .item .imp.hi { background: var(--accent); color: #fff; }
+  .item .txt { margin: 3px 0; }
+  .item .src { color: var(--muted); font-size: 12px; }
+  .ver { font-size: 12px; }
+  .ver.confirmed, .ver.agency { color: var(--long); } .ver.single { color: var(--warn); } .ver.rumor { color: var(--short); }
+  .alert-tag { color: var(--accent); font-weight: 600; }
+  .chat { display: flex; flex-direction: column; height: 460px; }
+  .msgs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 4px; }
+  .msg { white-space: pre-wrap; padding: 8px 11px; border-radius: 10px; max-width: 92%; }
+  .msg.me { align-self: flex-end; background: #3b2a24; border: 1px solid #5a3a2e; }
+  .msg.bot { align-self: flex-start; background: var(--panel2); border: 1px solid var(--line); }
+  .msg.wait { color: var(--muted); font-style: italic; }
+  .quick { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+  form { display: flex; gap: 8px; }
+  input[type=text] { flex: 1; background: var(--panel2); border: 1px solid var(--line); color: var(--text); border-radius: 8px;
+                     padding: 9px 11px; font: inherit; }
+  input[type=text]:focus { outline: none; border-color: var(--accent); }
+  form button { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 0 16px; font-weight: 600; cursor: pointer; }
+  form button:disabled { opacity: .5; cursor: default; }
+  .muted { color: var(--muted); }
+  .sent { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+  footer { color: var(--muted); font-size: 12px; padding: 0 20px 18px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">claude<span>Trade</span></div>
+  <div class="pills" id="pills"></div>
+  <div class="clock" id="clock"></div>
+</header>
+<div class="indices" id="indices"></div>
+<main>
+  <div>
+    <section>
+      <h2>Sygnały z ostatniego skanu <small id="scanInfo"></small></h2>
+      <div class="sent" id="sentiment"></div>
+      <div id="signals"></div>
+    </section>
+    <section>
+      <h2>Pozycje z dziennika <small>cena na żywo vs SL / TP</small></h2>
+      <div id="positions"></div>
+    </section>
+    <section>
+      <h2>Wyniki sygnałów</h2>
+      <div class="stats" id="stats"></div>
+      <div id="closed"></div>
+    </section>
+  </div>
+  <div>
+    <section>
+      <h2>Newsy na żywo <small id="newsInfo"></small>
+        <span class="filters">
+          <button data-f="all" class="on">Wszystkie</button>
+          <button data-f="alert">Alerty</button>
+          <button data-f="ok">Potwierdzone</button>
+        </span>
+      </h2>
+      <div class="news" id="news"></div>
+    </section>
+    <section>
+      <h2>Zapytaj bota <small>jak w Telegramie</small></h2>
+      <div class="chat">
+        <div class="msgs" id="msgs"><div class="msg bot">Cześć! Zapytaj o spółkę albo rynek, np. „co sądzisz o orlenie?”.</div></div>
+        <div class="quick">
+          <button>Co ciekawego dziś na GPW?</button>
+          <button>Co się dzieje na świecie i jak to wpływa na rynek?</button>
+          <button>Jak idą moje sygnały?</button>
+          <button>nowa rozmowa</button>
+        </div>
+        <form id="ask"><input type="text" id="q" placeholder="Napisz wiadomość…" autocomplete="off"><button>Wyślij</button></form>
+      </div>
+    </section>
+  </div>
+</main>
+<footer>Ceny z Yahoo Finance (opóźnienie ok. 15 min). Panel odświeża się co 30 s. To nie jest porada inwestycyjna.</footer>
+
+<script>
+const H = {"X-ClaudeTrade": "1"};
+const $ = id => document.getElementById(id);
+let newsFilter = "all", lastState = null;
+
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v; else if (k === "style") e.style.cssText = v; else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k !== null && k !== undefined) e.append(k instanceof Node ? k : String(k));
+  return e;
+}
+const fmt = (v, d = 2) => v === null || v === undefined ? "–" : Number(v).toLocaleString("pl-PL", {minimumFractionDigits: d, maximumFractionDigits: d});
+const pct = v => v === null || v === undefined ? "" : (v >= 0 ? "+" : "") + fmt(v, 2) + "%";
+const cls = v => v > 0 ? "up" : v < 0 ? "down" : "";
+function ago(ts) {
+  if (!ts) return "–";
+  const m = Math.round((Date.now() / 1000 - ts) / 60);
+  if (m < 1) return "przed chwilą"; if (m < 60) return m + " min temu";
+  const h = Math.round(m / 60); return h < 24 ? h + " h temu" : Math.round(h / 24) + " d temu";
+}
+function bar(p) {
+  const wrap = el("div");
+  const b = el("div", {class: "bar"}, el("div", {class: "mid"}));
+  if (p !== null && p !== undefined) {
+    const v = Math.max(-100, Math.min(100, p));
+    const f = el("div", {class: "fill"});
+    f.style.background = v >= 0 ? "var(--long)" : "var(--short)";
+    if (v >= 0) { f.style.left = "50%"; f.style.width = (v / 2) + "%"; } else { f.style.right = "50%"; f.style.width = (-v / 2) + "%"; }
+    b.append(f);
+  }
+  wrap.append(b, el("div", {class: "bar-lbl"}, el("span", {}, "SL"), el("span", {}, p === null || p === undefined ? "" : Math.round(p) + "%"), el("span", {}, "TP")));
+  return wrap;
+}
+
+function renderHeader(s) {
+  const st = s.status, p = $("pills"); p.replaceChildren();
+  p.append(el("span", {class: "pill"}, el("span", {class: "dot"}), el("b", {}, "Bot działa"), " od " + ago(st.started).replace(" temu", "")));
+  p.append(el("span", {class: "pill"}, "Newsy: ", el("b", {}, st.last_news ? ago(st.last_news) : "start…"), " · co " + st.news_interval + " min"));
+  const today = s.now.slice(0, 10);
+  p.append(el("span", {class: "pill"}, "Skan: ", el("b", {}, st.last_scan_day === today ? "dziś zrobiony" : "dziś o " + st.scan_time)));
+  p.append(el("span", {class: "pill"}, "Ceny: ", el("b", {}, st.prices_updated ? ago(st.prices_updated) : "pobieram…")));
+  const ix = $("indices"); ix.replaceChildren();
+  for (const i of s.indices) {
+    ix.append(el("div", {class: "idx"}, el("div", {class: "n"}, i.name),
+      el("div", {class: "p"}, fmt(i.price, i.price < 20 ? 4 : 2), " ", el("span", {class: cls(i.change_pct), style: "font-size:13px"}, pct(i.change_pct)))));
+  }
+}
+
+function renderSignals(s) {
+  const sc = s.scan;
+  $("scanInfo").textContent = sc.timestamp ? `${sc.timestamp} · przeskanowano ${sc.scanned}` : "jeszcze nie było skanu";
+  const se = sc.sentiment;
+  $("sentiment").textContent = se && se.summary ? `🌍 Nastroje rynkowe ${se.score > 0 ? "+" : ""}${Math.round(se.score)}: ${se.summary}` : "";
+  const box = $("signals"); box.replaceChildren();
+  if (!sc.signals.length) { box.append(el("div", {class: "empty"}, "Brak sygnałów w ostatnim skanie.")); return; }
+  const t = el("table");
+  t.append(el("tr", {}, ...["Spółka", "", "Ocena", "Wejście", "Teraz", "SL", "TP", "Postęp", "Szt."].map((h, i) => el("th", {class: i > 1 && i < 7 || i === 8 ? "num" : ""}, h))));
+  for (const x of sc.signals) {
+    const r = el("tr", {class: "row"},
+      el("td", {class: "tk"}, x.ticker), el("td", {}, el("span", {class: "badge " + x.direction}, x.direction)),
+      el("td", {class: "num"}, Math.round(x.final_score)), el("td", {class: "num"}, fmt(x.price)),
+      el("td", {class: "num"}, fmt(x.live), " ", el("span", {class: cls(x.change_pct), style: "font-size:12px"}, pct(x.change_pct))),
+      el("td", {class: "num"}, fmt(x.stop_loss)), el("td", {class: "num"}, fmt(x.take_profit)),
+      el("td", {}, bar(x.progress)), el("td", {class: "num"}, fmt(x.position_size)));
+    const d = el("tr", {class: "detail", style: "display:none"},
+      el("td", {colspan: "9"}, (x.reasons || []).join(" · "), x.news_summary ? el("div", {}, "📰 " + x.news_summary) : null,
+        el("div", {}, `Ryzyko ~${fmt(x.risk_amount, 0)} PLN · RSI ${Math.round(x.rsi)}`)));
+    r.onclick = () => d.style.display = d.style.display === "none" ? "" : "none";
+    t.append(r, d);
+  }
+  box.append(t);
+}
+
+function renderPositions(s) {
+  const box = $("positions"); box.replaceChildren();
+  if (!s.positions.length) { box.append(el("div", {class: "empty"}, "Brak otwartych pozycji w dzienniku.")); return; }
+  const t = el("table");
+  t.append(el("tr", {}, ...["Spółka", "", "Status", "Wejście", "Teraz", "SL", "TP", "Wynik", "Postęp"].map((h, i) => el("th", {class: i > 2 && i < 8 ? "num" : ""}, h))));
+  for (const x of s.positions) {
+    t.append(el("tr", {},
+      el("td", {class: "tk"}, x.ticker), el("td", {}, el("span", {class: "badge " + x.direction}, x.direction)),
+      el("td", {class: "muted"}, x.status === "OCZEKUJE" ? "czeka na otwarcie" : `otwarta · ${x.sessions} ses.`),
+      el("td", {class: "num"}, fmt(x.entry)),
+      el("td", {class: "num"}, fmt(x.live), " ", el("span", {class: cls(x.change_pct), style: "font-size:12px"}, pct(x.change_pct))),
+      el("td", {class: "num"}, fmt(x.stop_loss)), el("td", {class: "num"}, fmt(x.take_profit)),
+      el("td", {class: "num " + cls(x.r_now)}, x.r_now === null ? "–" : (x.r_now > 0 ? "+" : "") + fmt(x.r_now) + " R"),
+      el("td", {}, bar(x.progress))));
+  }
+  box.append(t);
+}
+
+function renderStats(s) {
+  const st = s.stats || {}, box = $("stats"); box.replaceChildren();
+  const pln = st.suma_R !== undefined ? st.suma_R * s.account_size * s.risk_pct / 100 : null;
+  const tiles = [["Skuteczność", st.win_rate !== undefined ? fmt(st.win_rate, 0) + "%" : "–"],
+                 ["Średnio", st.sredni_R !== undefined ? fmt(st.sredni_R) + " R" : "–"],
+                 ["Razem", pln !== null ? (pln >= 0 ? "+" : "") + fmt(pln, 0) + " zł" : "–"],
+                 ["Zamknięte", st.zamkniete ?? 0], ["Otwarte / czeka", `${st.otwarte ?? 0} / ${st.oczekujace ?? 0}`]];
+  for (const [n, v] of tiles) box.append(el("div", {class: "stat"}, el("div", {class: "n"}, n), el("div", {class: "v"}, v)));
+  const c = $("closed"); c.replaceChildren();
+  if (!s.closed.length) { c.append(el("div", {class: "empty"}, "Jeszcze żadna pozycja się nie zamknęła.")); return; }
+  const t = el("table");
+  t.append(el("tr", {}, ...["Zamknięta", "Spółka", "", "Jak", "Wynik"].map((h, i) => el("th", {class: i === 4 ? "num" : ""}, h))));
+  const how = {TP: "🎯 take profit", SL: "🛑 stop loss", CZAS: "⏱ limit czasu"};
+  for (const x of s.closed) {
+    t.append(el("tr", {}, el("td", {class: "muted"}, x.exit_date), el("td", {class: "tk"}, x.ticker),
+      el("td", {}, el("span", {class: "badge " + x.direction}, x.direction)), el("td", {}, how[x.status] || x.status),
+      el("td", {class: "num " + cls(x.r)}, x.r === null ? "–" : (x.r > 0 ? "+" : "") + fmt(x.r) + " R")));
+  }
+  c.append(t);
+}
+
+const VER = {confirmed: "✅ potwierdzone", agency: "🟦 wiarygodne źródło", single: "⚠️ 1 źródło", rumor: "🚫 plotka"};
+function renderNews(s) {
+  let items = s.news;
+  if (newsFilter === "alert") items = items.filter(n => n.alert);
+  if (newsFilter === "ok") items = items.filter(n => n.status === "confirmed" || n.status === "agency");
+  $("newsInfo").textContent = `${s.news.length} ocenionych`;
+  const box = $("news"); box.replaceChildren();
+  if (!items.length) { box.append(el("div", {class: "empty"}, s.news.length ? "Nic w tym filtrze." : "Pierwsze newsy pojawią się po ok. 5–10 minutach.")); return; }
+  for (const n of items.slice(0, 60)) {
+    const icon = n.impact >= 25 ? "🟢" : n.impact <= -25 ? "🔴" : "⚪";
+    const srcs = [...new Set((n.sources && n.sources.length ? n.sources : [n.source]))];
+    box.append(el("div", {class: "item"},
+      el("div", {class: "top"}, icon, el("span", {class: "imp" + (n.importance >= 65 ? " hi" : "")}, Math.round(n.importance)),
+        n.tickers && n.tickers.length ? el("b", {}, n.tickers.join(", ")) : el("span", {}, "cały rynek"),
+        n.status ? el("span", {class: "ver " + n.status}, VER[n.status] || n.status) : null,
+        n.alert ? el("span", {class: "alert-tag"}, "● wysłany alert") : null,
+        el("span", {style: "margin-left:auto"}, ago(n.published))),
+      el("div", {class: "txt"}, n.summary || n.title),
+      el("div", {class: "src"}, srcs.join(", ") + (n.summary ? " — " + n.title : ""))));
+  }
+}
+
+async function refresh() {
+  try {
+    const r = await fetch("/api/state", {headers: H});
+    const s = await r.json(); lastState = s;
+    renderHeader(s); renderSignals(s); renderPositions(s); renderStats(s); renderNews(s);
+  } catch (e) {
+    $("pills").replaceChildren(el("span", {class: "pill"}, el("span", {class: "dot off"}), el("b", {}, "Bot nie odpowiada"), " – uruchom start_bot"));
+  }
+}
+
+document.querySelectorAll(".filters button").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".filters button").forEach(x => x.classList.remove("on"));
+  b.classList.add("on"); newsFilter = b.dataset.f; if (lastState) renderNews(lastState);
+});
+
+async function ask(text) {
+  text = text.trim(); if (!text) return;
+  const msgs = $("msgs"), btn = document.querySelector("#ask button");
+  msgs.append(el("div", {class: "msg me"}, text));
+  const wait = el("div", {class: "msg bot wait"}, "⏳ Myślę… (analiza może potrwać do minuty, skan rynku 1–3 min)");
+  msgs.append(wait); msgs.scrollTop = msgs.scrollHeight; btn.disabled = true;
+  try {
+    const r = await fetch("/api/chat", {method: "POST", headers: {...H, "Content-Type": "application/json"}, body: JSON.stringify({text})});
+    const j = await r.json(); wait.className = "msg bot"; wait.textContent = j.text || j.error;
+  } catch (e) { wait.className = "msg bot"; wait.textContent = "⚠️ Bot nie odpowiada."; }
+  btn.disabled = false; msgs.scrollTop = msgs.scrollHeight;
+}
+$("ask").onsubmit = e => { e.preventDefault(); const q = $("q"); ask(q.value); q.value = ""; };
+document.querySelectorAll(".quick button").forEach(b => b.onclick = () => ask(b.textContent));
+
+setInterval(() => $("clock").textContent = new Date().toLocaleString("pl-PL"), 1000);
+refresh(); setInterval(refresh, 30000);
+</script>
+</body>
+</html>

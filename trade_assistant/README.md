@@ -154,6 +154,21 @@ Wysyła na Telegram **tylko nowe i ważne** wiadomości. Przykład:
 - **Koszt Claude'a:** do Claude'a trafiają tylko nagłówki z oznakami ważności, czyli słowami typu Fed, wyniki, przejęcie, cła albo spółka z listy obserwowanych. Pozostałe są pomijane bez kosztu. Szacunkowo wychodzi kilka dolarów dziennie na `claude-opus-5-5` i kilka centów na `NEWS_MODEL=claude-haiku-5-5`.
 - **Najbardziej punktualnie** działa na własnym komputerze albo serwerze (np. VPS za kilkanaście zł miesięcznie): `python main.py news`.
 
+## Panel na komputerze (ikona claudeTrade)
+
+Po pierwszym uruchomieniu bota na Windowsie na pulpicie pojawia się ikona **claudeTrade**. Otwiera ona panel
+w osobnym oknie, jak aplikację. Jeśli bot nie działa, ikona najpierw go uruchamia. Panel pokazuje:
+
+- **ceny na żywo** indeksów (S&P 500, Nasdaq, WIG20, DAX) i kursów USD/PLN, EUR/PLN;
+- **sygnały z ostatniego skanu** z aktualną ceną i paskiem postępu między SL a TP (kliknij wiersz, żeby zobaczyć uzasadnienie);
+- **otwarte pozycje z dziennika** z bieżącym wynikiem w R;
+- **wyniki sygnałów**: skuteczność, średni wynik, zysk w zł, ostatnio zamknięte pozycje;
+- **newsy na żywo** z oceną ważności i znaczkiem wiarygodności (✅ / 🟦 / ⚠️ / 🚫), z filtrami;
+- **okno rozmowy**, które działa jak czat w Telegramie.
+
+Panel działa pod adresem `http://127.0.0.1:8765` i jest dostępny tylko z tego komputera.
+Odświeża się co 30 s, a ceny co 5 min (Yahoo, opóźnienie ok. 15 min). Port zmienisz w `.env`: `DASHBOARD_PORT`.
+
 ## Automatyczne aktualizacje
 
 `start_bot.bat` przed każdym startem uruchamia `update.py`, który sprawdza, czy na GitHubie (gałąź `main`) jest nowa
