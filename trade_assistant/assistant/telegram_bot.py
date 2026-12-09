@@ -198,7 +198,8 @@ def handle(text: str, cfg: Settings, analyst, reply) -> None:
         reply(HELP)
         return
     if cmd in ("/wyniki", "/dziennik"):
-        journal.fetch_remote(cfg.journal_url, cfg.journal_path)  # najnowszy dziennik z GitHuba (jeśli ustawiony)
+        if not Path(cfg.journal_path).exists():  # np. bot w GitHub Actions: dziennik z gałęzi "dziennik"
+            journal.fetch_remote(cfg.journal_url, cfg.journal_path)
         j = journal.Journal(cfg.journal_path, cfg.journal_max_hold)
         reply(journal.format_summary(j, cfg.account_size, cfg.risk_per_trade_pct))
         return

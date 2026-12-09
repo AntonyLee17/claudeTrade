@@ -56,7 +56,14 @@ Bot samodzielnie przegląda około 200 spółek z USA, GPW i Niemiec. Wybiera te
 6. **Automatyczny start z Windows:** naciśnij Win+R, wpisz `shell:startup` i naciśnij Enter. Do otwartego folderu przeciągnij **prawym** przyciskiem myszy plik `start_bot.bat` i wybierz *Utwórz skróty tutaj*.
 7. **Wyłącz usypianie komputera:** *Ustawienia → System → Zasilanie → Ekran i uśpienie*, a przy zasilaniu z sieci ustaw uśpienie na *Nigdy*.
 
-`start_bot.bat` uruchamia `python main.py serve`, czyli rozmowę w Telegramie z odpowiedziami od razu oraz newsy co 5 minut. Wieczorny skan sygnałów i dziennik wyników dalej działają na GitHubie.
+`start_bot.bat` uruchamia `python main.py serve`. To pełny tryb autonomiczny, który robi trzy rzeczy:
+- odpowiada w Telegramie od razu,
+- co 5 minut wysyła ważne newsy,
+- w dni robocze o `SCAN_TIME` (domyślnie 22:40 czasu komputera) robi skan sygnałów i rozlicza dziennik wyników w `output/dziennik.csv`.
+
+Jeśli komputer był o tej porze wyłączony, skan wykona się po włączeniu, tego samego dnia.
+
+Automatyczny harmonogram na GitHubie jest wyłączony, bo GitHub uruchamiał go zawodnie. Workflowy nadal możesz odpalić ręcznie w zakładce *Actions*.
 
 ## Instalacja
 
