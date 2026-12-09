@@ -4,4 +4,4 @@ AI Trade Assistant: bot, który skanuje akcje dostępne na XTB (USA, GPW, Niemcy
 
 Instalacja, konfiguracja i opis działania: [`trade_assistant/README.md`](trade_assistant/README.md).
 
-> ⚠️ To narzędzie do analizy, nie porada inwestycyjna.uruchomione
+> ⚠️ To narzędzie do analizy, nie porada inwestycyjna.
