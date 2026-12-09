@@ -88,3 +88,26 @@ def test_stats_and_summary(tmp_path):
 
 def test_empty_summary(tmp_path):
     assert "Brak jeszcze" in journal.format_summary(journal.Journal(tmp_path / "x.csv"), 10_000, 1)
+
+
+def test_fetch_remote_journal(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import requests
+
+    good = "id,signal_date,ticker\nx,2026-12-01,AAA\n"
+    monkeypatch.setattr(requests, "get", lambda url, timeout: SimpleNamespace(text=good, raise_for_status=lambda: None))
+    assert journal.fetch_remote("https://example/d.csv", tmp_path / "d.csv")
+    assert (tmp_path / "d.csv").read_text() == good
+    monkeypatch.setattr(requests, "get", lambda url, timeout: SimpleNamespace(text="404: Not Found", raise_for_status=lambda: None))
+    assert not journal.fetch_remote("https://example/d.csv", tmp_path / "e.csv")
+    assert not journal.fetch_remote("", tmp_path / "f.csv")
+
+
+def test_active_signals_from_journal_url(tmp_path):
+    from assistant import news_watch
+
+    j = journal.Journal(tmp_path / "d.csv")
+    j.add_signals([sig("AAA"), sig("BBB", direction="SHORT", sl=105, tp=90)])
+    j.save()
+    assert news_watch.active_signals(str(tmp_path), str(tmp_path / "d.csv")) == {"AAA": "LONG", "BBB": "SHORT"}

@@ -191,6 +191,26 @@ class Journal:
         return out
 
 
+def fetch_remote(url: str, path: str | Path) -> bool:
+    """Pobiera aktualny dziennik z GitHuba (gałąź "dziennik"). Zwraca True, gdy się udało."""
+    if not url:
+        return False
+    import requests
+
+    try:
+        r = requests.get(url, timeout=20)
+        r.raise_for_status()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Nie udało się pobrać dziennika z %s: %s", url, exc)
+        return False
+    if not r.text.startswith("id,"):
+        return False
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(r.text, encoding="utf-8")
+    return True
+
+
 # ------------------------------------------------------------------ teksty na Telegram
 def format_closed(closed: list[Entry]) -> str:
     if not closed:

@@ -8,6 +8,7 @@ Użycie:
   python main.py bot                  # rozmowa w Telegramie: /analiza NVDA, /rynek pl, /newsy TSLA
   python main.py bot --once           # obsłuż zaległe wiadomości i zakończ (GitHub Actions)
   python main.py wyniki               # dziennik: ile zarobiły wysłane sygnały
+  python main.py serve                # wszystko w jednym oknie: rozmowa w Telegramie + newsy co 5 min
   python main.py backtest             # test strategii na historii
   python main.py backtest --tickers AAPL,PKN.WA
 """
@@ -17,6 +18,7 @@ import argparse
 import json
 import logging
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -100,7 +102,7 @@ def cmd_news(once: bool) -> None:
     while True:
         started = time.time()
         try:
-            signals = news_watch.active_signals(settings.output_dir)
+            signals = news_watch.active_signals(settings.output_dir, settings.journal_url)
             watch = sorted(set(settings.watchlist) | set(signals))
             items = news_watch.check_once(settings, analyst, watch)
             if items:
@@ -138,6 +140,18 @@ def cmd_results() -> None:
     print(journal.format_summary(j, settings.account_size, settings.risk_per_trade_pct))
 
 
+def cmd_serve() -> None:
+    """Tryb dla własnego komputera: odpowiedzi w Telegramie od razu + monitor newsów w tle."""
+    if not settings.telegram_token or not settings.telegram_chat_id:
+        log.error("Ustaw TELEGRAM_BOT_TOKEN i TELEGRAM_CHAT_ID w pliku .env")
+        return
+    threading.Thread(target=cmd_news, args=(False,), name="newsy", daemon=True).start()
+    notifier.send_telegram("🟢 Bot uruchomiony na komputerze - odpowiadam od razu. Napisz /pomoc.",
+                           settings.telegram_token, settings.telegram_chat_id)
+    log.info("Bot działa. Zostaw to okno otwarte. Zamknięcie okna = wyłączenie bota.")
+    cmd_bot(once=False)
+
+
 def cmd_backtest(tickers: list[str] | None, period: str) -> None:
     universe = {t: market_of(t) for t in tickers} if tickers else build_universe(settings.markets, settings.extra_tickers)
     benches = {m: BENCHMARKS[m] for m in set(universe.values()) if m in BENCHMARKS}
@@ -170,12 +184,17 @@ def cmd_backtest(tickers: list[str] | None, period: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["scan", "run", "news", "bot", "wyniki", "backtest"])
+    p.add_argument("command", choices=["scan", "run", "news", "bot", "wyniki", "serve", "backtest"])
     p.add_argument("--once", action="store_true", help="news/bot: tylko jeden cykl")
     p.add_argument("--tickers", help="lista tickerów po przecinku (backtest)")
     p.add_argument("--period", default="5y", help="okres backtestu, np. 3y, 5y, 10y")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):  # konsola Windows: emoji nie mogą wywalić programu
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
     for noisy in ("yfinance", "urllib3", "httpx", "peewee"):
@@ -191,6 +210,8 @@ def main(argv: list[str] | None = None) -> int:
         cmd_bot(args.once)
     elif args.command == "wyniki":
         cmd_results()
+    elif args.command == "serve":
+        cmd_serve()
     else:
         cmd_backtest(args.tickers.split(",") if args.tickers else None, args.period)
     return 0

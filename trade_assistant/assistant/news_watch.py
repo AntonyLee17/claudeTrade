@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import pandas as pd
 import requests
 
 from . import news
@@ -246,8 +247,16 @@ def format_alert(items: list[NewsItem], signals: dict[str, str]) -> str:
     return "\n".join(lines).strip()
 
 
-def active_signals(output_dir: str) -> dict[str, str]:
-    """Sygnały z ostatniego skanu - żeby ostrzegać, gdy news dotyczy Twojej pozycji."""
+def active_signals(output_dir: str, url: str = "") -> dict[str, str]:
+    """Sygnały z ostatniego skanu - żeby ostrzegać, gdy news dotyczy Twojej pozycji.
+
+    Gdy podano url (dziennik z GitHuba), bierzemy otwarte pozycje z dziennika - działa też na komputerze."""
+    if url:
+        try:
+            df = pd.read_csv(url)
+            return {r.ticker: r.direction for r in df.itertuples() if r.status in ("OCZEKUJE", "OTWARTA")}
+        except Exception as exc:  # noqa: BLE001
+            log.debug("Dziennik z %s: %s", url, exc)
     p = Path(output_dir) / "signals.json"
     if not p.exists():
         return {}
