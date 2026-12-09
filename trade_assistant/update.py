@@ -95,26 +95,34 @@ def install(zip_bytes: bytes, target: Path = HERE) -> bool:
     return new_req != old_req
 
 
-def run() -> None:
+def run(force: bool = False) -> None:
+    """force=True (python update.py --force): pobierz najnowszą wersję bez względu na zapisany numer."""
     repo = _env("UPDATE_REPO", DEFAULT_REPO)
-    sha = update_available(repo)
-    if not sha:
-        print("Aktualizacja: masz najnowszą wersję (albo brak internetu).")
-        return
-    print(f"Aktualizacja: pobieram nową wersję {sha[:7]}...")
+    if force:
+        try:
+            sha = latest_sha(repo)
+        except Exception:  # noqa: BLE001 - np. limit zapytań GitHub API: pobierz po prostu gałąź main
+            sha = ""
+    else:
+        sha = update_available(repo)
+        if not sha:
+            print("Aktualizacja: masz najnowszą wersję (albo brak internetu).")
+            return
+    print(f"Aktualizacja: pobieram nową wersję {sha[:7] or 'main'}...")
     try:
-        zip_bytes = _get(f"https://codeload.github.com/{repo}/zip/{sha}", timeout=120)
+        zip_bytes = _get(f"https://codeload.github.com/{repo}/zip/{sha or 'refs/heads/main'}", timeout=120)
         deps_changed = install(zip_bytes)
         cache = HERE / "assistant" / "__pycache__"
         shutil.rmtree(cache, ignore_errors=True)
         if deps_changed:
             print("Aktualizacja: instaluję nowe biblioteki...")
             subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-r", str(HERE / "requirements.txt")], check=False)
-        save_sha(sha)
+        if sha:
+            save_sha(sha)
         print("Aktualizacja: gotowe.")
     except Exception as exc:  # noqa: BLE001 - bot ma wystartować nawet, gdy aktualizacja nie wyjdzie
         print(f"Aktualizacja nie powiodła się ({exc}) - uruchamiam obecną wersję.")
 
 
 if __name__ == "__main__":
-    run()
+    run(force="--force" in sys.argv)

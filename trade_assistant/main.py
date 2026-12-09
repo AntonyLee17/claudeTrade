@@ -162,11 +162,6 @@ def update_watcher() -> None:
 
     import update
 
-    if not update.installed_sha():
-        # pierwsze uruchomienie bez update.py w .bat - zapamiętaj obecną wersję, bez restartu
-        sha = update.update_available()
-        if sha:
-            update.save_sha(sha)
     while True:
         time.sleep(UPDATE_CHECK_MIN * 60)
         try:
