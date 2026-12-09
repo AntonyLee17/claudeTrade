@@ -154,6 +154,24 @@ Wysyła na Telegram **tylko nowe i ważne** wiadomości. Przykład:
 - **Koszt Claude'a:** do Claude'a trafiają tylko nagłówki z oznakami ważności, czyli słowami typu Fed, wyniki, przejęcie, cła albo spółka z listy obserwowanych. Pozostałe są pomijane bez kosztu. Szacunkowo wychodzi kilka dolarów dziennie na `claude-opus-5-5` i kilka centów na `NEWS_MODEL=claude-haiku-5-5`.
 - **Najbardziej punktualnie** działa na własnym komputerze albo serwerze (np. VPS za kilkanaście zł miesięcznie): `python main.py news`.
 
+## Ochrona przed fake newsami
+
+Bot nie wierzy pojedynczym nagłówkom:
+
+- **Waga źródeł.** Agencje i oficjalne komunikaty (Reuters, Bloomberg, AP, PAP, ESPI/EBI, komunikaty spółek)
+  ważą najwięcej. Duże media (CNBC, MarketWatch, Bankier, Parkiet...) ważą mniej, a nieznane portale jeszcze mniej.
+  **Reddit to nastroje, nie fakty.** Przy newsach z Google News bot rozpoznaje prawdziwego wydawcę („... - Reuters”).
+- **Potwierdzenie.** Ważny news idzie od razu, gdy podaje go **2+ niezależnych wydawców** albo agencja.
+  Pojedyncze doniesienie czeka do `NEWS_CONFIRM_WAIT_MIN` (15 min) na drugie źródło. Claude szuka tego samego
+  wydarzenia także w innych językach. Każdy alert ma oznaczenie:
+  - ✅ potwierdzone: 3 źródła (CNBC, Reuters, Bankier.pl)
+  - 🟦 1 źródło, ale wiarygodne (agencja)
+  - ⚠️ niepotwierdzone, tylko 1 źródło: traktuj ostrożnie
+  - 🚫 PLOTKA: tylko Reddit; alert tylko przy bardzo głośnych plotkach (ważność 85+), resztę bot pomija
+- **Twarda zasada.** Na sygnały LONG/SHORT (ocena, blokada przy złych newsach) wpływają **tylko newsy potwierdzone
+  albo z agencji**. Niepotwierdzone i Reddit nigdy nie zmieniają ani nie blokują sygnału.
+- To samo wydarzenie z kilku serwisów przychodzi jako **jeden** alert i nie powtarza się przez dobę.
+
 ## Alerty na Telegram (5 minut)
 
 1. W Telegramie napisz do **@BotFather** komendę `/newbot` i skopiuj token.

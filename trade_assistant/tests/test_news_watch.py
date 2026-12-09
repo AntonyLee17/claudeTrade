@@ -19,6 +19,7 @@ def cfg(tmp_path) -> Settings:
     s.output_dir = str(tmp_path)
     s.news_alert_min = 60
     s.use_reddit = False
+    s.news_confirm_wait_min = 0  # w starych testach bez czekania na drugie źródło
     return s
 
 
@@ -84,3 +85,43 @@ def test_seen_store_prunes_old(tmp_path):
     s.data = {"old": time.time() - 7200, "new": time.time()}
     s.save()
     assert set(json.loads((tmp_path / "seen.json").read_text())) == {"new"}
+
+
+def test_single_source_waits_then_confirmed_goes_out(monkeypatch, tmp_path):
+    c = cfg(tmp_path)
+    c.news_confirm_wait_min = 15
+    now = time.time()
+    feed(monkeypatch, ["seed"])
+    news_watch.check_once(c, None, [])
+    t1 = "Nvidia ($NVDA) plunges, trading halted after China sanctions on AI chips"
+    monkeypatch.setattr(news_watch, "collect", lambda *a, **k: [Headline(t1, "randomblog.xyz", now)])
+    assert news_watch.check_once(c, None, []) == []  # 1 nieznane źródło - czeka
+    assert len(news_watch.PendingStore(tmp_path / "news_pending.json").items) == 1
+    monkeypatch.setattr(news_watch, "collect", lambda *a, **k: [
+        Headline(t1, "randomblog.xyz", now), Headline("Nvidia plunges, halted as China sanctions AI chips", "CNBC", now)])
+    items = news_watch.check_once(c, None, [])
+    assert len(items) == 1 and items[0].status == "confirmed"
+    assert "✅ potwierdzone" in news_watch.format_alert(items, {})
+    assert news_watch.PendingStore(tmp_path / "news_pending.json").items == []
+
+
+def test_reddit_rumor_waits_and_agency_immediate(monkeypatch, tmp_path):
+    c = cfg(tmp_path)
+    c.news_confirm_wait_min = 15
+    now = time.time()
+    feed(monkeypatch, ["seed"])
+    news_watch.check_once(c, None, [])
+    monkeypatch.setattr(news_watch, "collect", lambda *a, **k: [
+        Headline("[r/wallstreetbets] Tesla ($TSLA) recall crash plunge bankruptcy incoming", "Reddit", now),
+        Headline("Fed raises rates, stocks plunge", "Reuters", now)])
+    items = news_watch.check_once(c, None, [])
+    assert [i.source for i in items] == ["Reuters"] and items[0].status == "agency"
+    pend = news_watch.PendingStore(tmp_path / "news_pending.json").items
+    assert [p.status for p in pend] == ["rumor"]  # plotka czeka, bez alertu
+
+
+def test_unconfirmed_alert_warns_not_to_change_position():
+    it = news_watch.NewsItem("x", "Tesla recall", "blog", time.time(), ["TSLA"], 80, -60, "Tesla wycofuje auta.",
+                             ["blog"], "single")
+    text = news_watch.format_alert([it], {"TSLA": "LONG"})
+    assert "niepotwierdzone" in text and "nie zmieniaj pozycji" in text

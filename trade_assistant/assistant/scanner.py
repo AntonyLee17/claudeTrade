@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 
-from . import data, news, risk, sentiment
+from . import data, news, risk, sentiment, verify
 from .config import Settings
 from .signals import Signal, direction_from_score, explain, score_frame
 from .universe import BENCHMARKS, build_universe
@@ -89,7 +89,8 @@ def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: 
     global_heads: list[news.Headline] = []
     if cfg.use_news and candidates:
         global_heads = news.global_news(cfg.markets)
-        market_sent = sentiment.analyze(analyst, global_heads)
+        # na sygnały wpływają tylko newsy potwierdzone (2+ wydawców) albo z agencji - bez plotek i Reddita
+        market_sent = sentiment.analyze(analyst, verify.trusted_headlines(global_heads))
         log.info("Nastroje rynkowe: %+.0f (ważność %.0f) [%s]", market_sent.score, market_sent.importance, market_sent.source)
 
     signals: list[Signal] = []
@@ -101,7 +102,10 @@ def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: 
         heads: list[news.Headline] = []
         if cfg.use_news:
             heads = news.ticker_news(ticker, market, cfg.news_max_age_hours, cfg.use_reddit)
-            tick_sent = sentiment.analyze(analyst, heads, ticker=ticker, direction=direction)
+            trusted = verify.trusted_headlines(heads)
+            if len(trusted) < len(heads):
+                log.debug("%s: %d z %d nagłówków pominięte (niepotwierdzone/Reddit)", ticker, len(heads) - len(trusted), len(heads))
+            tick_sent = sentiment.analyze(analyst, trusted, ticker=ticker, direction=direction)
             final += _news_adjustment(tick_sent, cfg.sentiment_weight)
             opposing = tick_sent.score * s
             if opposing <= -cfg.block_on_strong_news and tick_sent.importance >= 50:
