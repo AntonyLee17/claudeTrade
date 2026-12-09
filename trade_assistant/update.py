@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -41,15 +42,51 @@ def _env(name: str, default: str) -> str:
     return default
 
 
+LAST_ERROR = ""
+
+
 def _get(url: str, timeout: float = 30) -> bytes:
-    req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read()
+    """Pobiera URL: requests (własne certyfikaty) -> urllib -> curl z Windowsa. Pierwszy, który zadziała."""
+    global LAST_ERROR
+    errors = []
+    try:
+        import requests
+
+        r = requests.get(url, headers=UA, timeout=timeout)
+        r.raise_for_status()
+        return r.content
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"requests: {exc}")
+    try:
+        req = urllib.request.Request(url, headers=UA)
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read()
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"urllib: {exc}")
+    try:
+        r = subprocess.run(["curl", "-sSL", "--fail", "-m", str(int(timeout)), "-A", UA["User-Agent"], url],
+                           capture_output=True, timeout=timeout + 10)
+        if r.returncode == 0 and r.stdout:
+            return r.stdout
+        errors.append(f"curl: {r.stderr.decode(errors='replace').strip()}")
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"curl: {exc}")
+    LAST_ERROR = " | ".join(errors)[:600]
+    raise ConnectionError(LAST_ERROR)
 
 
 def latest_sha(repo: str, branch: str = "main") -> str:
-    data = json.loads(_get(f"https://api.github.com/repos/{repo}/commits/{branch}", timeout=15))
-    return data["sha"]
+    global LAST_ERROR
+    try:
+        sha = json.loads(_get(f"https://api.github.com/repos/{repo}/commits/{branch}", timeout=15))["sha"]
+    except Exception:  # noqa: BLE001 - np. limit zapytań API: numer wersji z kanału Atom
+        atom = _get(f"https://github.com/{repo}/commits/{branch}.atom", timeout=15).decode("utf-8", "replace")
+        m = re.search(r"Commit/([0-9a-f]{40})", atom)
+        if not m:
+            raise
+        sha = m.group(1)
+    LAST_ERROR = ""
+    return sha
 
 
 def installed_sha() -> str:
@@ -65,9 +102,11 @@ def update_available(repo: str | None = None) -> str | None:
     """SHA nowej wersji albo None (brak nowej / brak internetu / aktualizacje wyłączone)."""
     if _env("AUTO_UPDATE", "true").lower() in ("0", "false", "no", "nie"):
         return None
+    global LAST_ERROR
     try:
         sha = latest_sha(repo or _env("UPDATE_REPO", DEFAULT_REPO))
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        LAST_ERROR = LAST_ERROR or str(exc)
         return None
     return sha if sha != installed_sha() else None
 
@@ -106,7 +145,10 @@ def run(force: bool = False) -> None:
     else:
         sha = update_available(repo)
         if not sha:
-            print("Aktualizacja: masz najnowszą wersję (albo brak internetu).")
+            if LAST_ERROR:
+                print(f"Aktualizacja: nie mogę połączyć się z GitHubem ({LAST_ERROR}) - uruchamiam obecną wersję.")
+            else:
+                print("Aktualizacja: masz najnowszą wersję.")
             return
     print(f"Aktualizacja: pobieram nową wersję {sha[:7] or 'main'}...")
     try:
