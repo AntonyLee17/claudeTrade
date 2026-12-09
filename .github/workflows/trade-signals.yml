@@ -8,7 +8,7 @@ on:
   workflow_dispatch: {}
 
 permissions:
-  contents: read
+  contents: write  # zapis dziennika wyników na gałęzi "dziennik"
 
 jobs:
   scan:
@@ -26,6 +26,18 @@ jobs:
           cache-dependency-path: trade_assistant/requirements.txt
       - run: pip install -r requirements.txt
       - run: python -m pytest -q tests
+      # dziennik wyników trzymamy na osobnej gałęzi "dziennik" (main zostaje czysty)
+      - name: Pobierz dziennik
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote --exit-code --heads origin dziennik >/dev/null; then
+            git clone -q --depth 1 --branch dziennik "$URL" journal_data
+          else
+            mkdir journal_data && git -C journal_data init -q -b dziennik
+            git -C journal_data remote add origin "$URL"
+          fi
       - name: Skan i alert
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -33,7 +45,19 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           MARKETS: ${{ vars.MARKETS || 'us,pl,de' }}
           ACCOUNT_SIZE: ${{ vars.ACCOUNT_SIZE || '10000' }}
+          JOURNAL_PATH: journal_data/dziennik.csv
         run: python main.py scan
+      - name: Zapisz dziennik
+        if: always()
+        run: |
+          [ -f journal_data/dziennik.csv ] || exit 0
+          cd journal_data
+          git config user.name "claudeTrade bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dziennik.csv
+          git diff --cached --quiet && exit 0
+          git commit -q -m "Dziennik wyników $(date -u +%F)"
+          git push -q origin dziennik
       # udostępnij sygnały monitorowi newsów (workflow "News watch")
       - uses: actions/cache/save@v4
         if: success()

@@ -1,0 +1,233 @@
+"""Dziennik wyników sygnałów - sprawdza, ile faktycznie zarobiłyby wysłane sygnały.
+
+Zasady (takie same jak w backteście, żeby wyniki były porównywalne):
+  - wejście po cenie otwarcia NASTĘPNEJ sesji po sygnale,
+  - wyjście, gdy cena dotknie Stop Loss lub Take Profit podanych w alercie
+    (jeśli w jednej sesji padłoby oba - liczymy SL, ostrożnie),
+  - luka cenowa poza SL/TP = realizacja po cenie otwarcia,
+  - wyjście czasowe po JOURNAL_MAX_HOLD sesjach po cenie zamknięcia,
+  - koszt transakcyjny (spread) odejmowany od wyniku,
+  - nie dopisujemy sygnału, jeśli ta sama spółka w tym samym kierunku jest już otwarta.
+
+Wynik liczony w R: 1R = odległość od ceny sygnału do Stop Loss. +2R = zysk dwa razy większy niż ryzyko.
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import asdict, dataclass, fields
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from .signals import Signal
+
+log = logging.getLogger(__name__)
+
+OPEN_STATES = ("OCZEKUJE", "OTWARTA")
+CLOSED_LABEL = {"TP": "✅ TP", "SL": "❌ SL", "CZAS": "⏱ czas"}
+
+
+@dataclass
+class Entry:
+    id: str
+    signal_date: str
+    ticker: str
+    market: str
+    direction: str
+    signal_price: float
+    stop_loss: float
+    take_profit: float
+    score: float
+    news_score: float | None = None
+    status: str = "OCZEKUJE"  # OCZEKUJE -> OTWARTA -> TP / SL / CZAS
+    entry_date: str = ""
+    entry_price: float | None = None
+    exit_date: str = ""
+    exit_price: float | None = None
+    sessions: int = 0
+    r_multiple: float | None = None
+    pct: float | None = None
+    last_price: float | None = None  # bieżąca cena (dla otwartych)
+
+    @property
+    def is_open(self) -> bool:
+        return self.status in OPEN_STATES
+
+    @property
+    def risk(self) -> float:
+        return abs(self.signal_price - self.stop_loss)
+
+    def unrealized_r(self) -> float | None:
+        if self.status != "OTWARTA" or self.last_price is None or self.entry_price is None or self.risk == 0:
+            return None
+        s = 1 if self.direction == "LONG" else -1
+        return round(s * (self.last_price - self.entry_price) / self.risk, 2)
+
+
+class Journal:
+    def __init__(self, path: str | Path, max_hold: int = 20, cost_pct: float = 0.2):
+        self.path = Path(path)
+        self.max_hold = max_hold
+        self.cost_pct = cost_pct
+        self.entries: list[Entry] = []
+        if self.path.exists():
+            self._load()
+
+    # ---------------------------------------------------------------- zapis / odczyt
+    def _load(self) -> None:
+        df = pd.read_csv(self.path, dtype={"id": str, "signal_date": str, "entry_date": str, "exit_date": str})
+        names = {f.name for f in fields(Entry)}
+        for row in df.to_dict("records"):
+            clean = {k: (None if isinstance(v, float) and np.isnan(v) else v) for k, v in row.items() if k in names}
+            for k in ("entry_date", "exit_date"):
+                clean[k] = clean.get(k) or ""
+            clean["sessions"] = int(clean.get("sessions") or 0)
+            self.entries.append(Entry(**clean))
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        cols = [f.name for f in fields(Entry)]
+        pd.DataFrame([asdict(e) for e in self.entries], columns=cols).to_csv(self.path, index=False)
+
+    # ---------------------------------------------------------------- dopisywanie sygnałów
+    def add_signals(self, signals: list[Signal]) -> list[Entry]:
+        open_keys = {(e.ticker, e.direction) for e in self.entries if e.is_open}
+        known_ids = {e.id for e in self.entries}
+        added = []
+        for s in signals:
+            eid = f"{s.date}:{s.ticker}:{s.direction}"
+            if (s.ticker, s.direction) in open_keys or eid in known_ids:
+                continue
+            e = Entry(eid, s.date, s.ticker, s.market, s.direction, s.price, s.stop_loss, s.take_profit,
+                      s.final_score, s.news_score)
+            self.entries.append(e)
+            open_keys.add((s.ticker, s.direction))
+            added.append(e)
+        return added
+
+    def open_tickers(self) -> list[str]:
+        return sorted({e.ticker for e in self.entries if e.is_open})
+
+    # ---------------------------------------------------------------- rozliczanie
+    def update(self, frames: dict[str, pd.DataFrame]) -> list[Entry]:
+        """Sprawdza otwarte pozycje na świeżych danych. Zwraca pozycje zamknięte w tym przebiegu."""
+        closed = []
+        for e in self.entries:
+            if not e.is_open:
+                continue
+            df = frames.get(e.ticker)
+            if df is None or df.empty:
+                continue
+            if self._evaluate(e, df):
+                closed.append(e)
+        return closed
+
+    def _evaluate(self, e: Entry, df: pd.DataFrame) -> bool:
+        idx = pd.to_datetime(df.index)
+        if getattr(idx, "tz", None) is not None:
+            idx = idx.tz_localize(None)
+        after = df[idx.normalize() > pd.Timestamp(e.signal_date)]
+        if after.empty:
+            return False  # nie było jeszcze sesji po sygnale
+        s = 1 if e.direction == "LONG" else -1
+        o, h, l, c = (after[k].to_numpy(dtype=float) for k in ("Open", "High", "Low", "Close"))
+        dates = [str(d.date()) for d in pd.to_datetime(after.index)]
+        e.entry_price = round(float(o[0]), 4)
+        e.entry_date = dates[0]
+        e.status = "OTWARTA"
+        e.last_price = round(float(c[-1]), 4)
+        n = min(len(after), self.max_hold)
+        e.sessions = n
+        for j in range(n):
+            hit_sl = l[j] <= e.stop_loss if s > 0 else h[j] >= e.stop_loss
+            hit_tp = h[j] >= e.take_profit if s > 0 else l[j] <= e.take_profit
+            if hit_sl:
+                price = min(o[j], e.stop_loss) if s > 0 else max(o[j], e.stop_loss)
+                return self._close(e, "SL", dates[j], price, j + 1)
+            if hit_tp:
+                price = max(o[j], e.take_profit) if s > 0 else min(o[j], e.take_profit)
+                return self._close(e, "TP", dates[j], price, j + 1)
+        if len(after) >= self.max_hold:
+            return self._close(e, "CZAS", dates[n - 1], c[n - 1], n)
+        return False
+
+    def _close(self, e: Entry, status: str, date: str, price: float, sessions: int) -> bool:
+        s = 1 if e.direction == "LONG" else -1
+        e.status, e.exit_date, e.exit_price, e.sessions = status, date, round(float(price), 4), sessions
+        move = s * (e.exit_price - e.entry_price)
+        cost = e.entry_price * self.cost_pct / 100
+        e.r_multiple = round((move - cost) / e.risk, 2) if e.risk else 0.0
+        e.pct = round(move / e.entry_price * 100 - self.cost_pct, 2)
+        return True
+
+    # ---------------------------------------------------------------- statystyki
+    def stats(self, since_days: int | None = None) -> dict:
+        closed = [e for e in self.entries if not e.is_open and e.r_multiple is not None]
+        if since_days is not None:
+            cutoff = pd.Timestamp.now() - pd.Timedelta(days=since_days)
+            closed = [e for e in closed if pd.Timestamp(e.exit_date) >= cutoff]
+        out: dict = {"zamkniete": len(closed), "otwarte": sum(e.status == "OTWARTA" for e in self.entries),
+                     "oczekujace": sum(e.status == "OCZEKUJE" for e in self.entries)}
+        if not closed:
+            return out
+        r = np.array([e.r_multiple for e in closed])
+        wins, losses = r[r > 0], r[r <= 0]
+        equity = np.cumsum(r)
+        out.update({
+            "win_rate": round(float((r > 0).mean() * 100), 1),
+            "sredni_R": round(float(r.mean()), 2),
+            "suma_R": round(float(r.sum()), 1),
+            "profit_factor": round(float(wins.sum() / abs(losses.sum())), 2) if losses.sum() != 0 else None,
+            "max_drawdown_R": round(float((np.maximum.accumulate(equity) - equity).max()), 1),
+            "wg_kierunku": {},
+            "wg_rynku": {},
+        })
+        for key, attr in (("wg_kierunku", "direction"), ("wg_rynku", "market")):
+            for val in sorted({getattr(e, attr) for e in closed}):
+                rr = np.array([e.r_multiple for e in closed if getattr(e, attr) == val])
+                out[key][val] = {"n": int(len(rr)), "win_rate": round(float((rr > 0).mean() * 100), 1),
+                                 "sredni_R": round(float(rr.mean()), 2)}
+        return out
+
+
+# ------------------------------------------------------------------ teksty na Telegram
+def format_closed(closed: list[Entry]) -> str:
+    if not closed:
+        return ""
+    lines = ["📒 Rozliczone sygnały:"]
+    for e in closed:
+        lines.append(f"{CLOSED_LABEL.get(e.status, e.status)} {e.direction} {e.ticker}: {e.r_multiple:+.2f}R "
+                     f"({e.pct:+.1f}%) po {e.sessions} sesjach")
+    return "\n".join(lines)
+
+
+def format_summary(j: Journal, account_size: float, risk_pct: float) -> str:
+    st, st30 = j.stats(), j.stats(since_days=30)
+    risk_pln = account_size * risk_pct / 100
+    lines = ["📒 Dziennik wyników sygnałów", ""]
+    if st["zamkniete"] == 0:
+        lines.append("Brak jeszcze rozliczonych sygnałów - pierwsze wyniki pojawią się po kilku sesjach.")
+    else:
+        lines += [
+            f"Rozliczone: {st['zamkniete']} | trafność {st['win_rate']}% | średnio {st['sredni_R']:+.2f}R",
+            f"Suma: {st['suma_R']:+.1f}R (≈ {st['suma_R'] * risk_pln:+.0f} PLN przy ryzyku {risk_pln:.0f} PLN/transakcję)",
+            f"Profit factor: {st['profit_factor'] if st['profit_factor'] is not None else '∞'} | "
+            f"największe obsunięcie: {st['max_drawdown_R']}R",
+        ]
+        if st30.get("zamkniete"):
+            lines.append(f"Ostatnie 30 dni: {st30['zamkniete']} transakcji, {st30['win_rate']}%, {st30['suma_R']:+.1f}R")
+        for name, key in (("Kierunek", "wg_kierunku"), ("Rynek", "wg_rynku")):
+            parts = [f"{k} {v['n']}x {v['win_rate']}% {v['sredni_R']:+.2f}R" for k, v in st[key].items()]
+            lines.append(f"{name}: " + " | ".join(parts))
+    open_e = [e for e in j.entries if e.status == "OTWARTA"]
+    if open_e:
+        lines += ["", f"Otwarte ({len(open_e)}):"]
+        for e in sorted(open_e, key=lambda x: x.signal_date):
+            u = e.unrealized_r()
+            lines.append(f"• {e.direction} {e.ticker} od {e.entry_date}: {u:+.2f}R" if u is not None
+                         else f"• {e.direction} {e.ticker} od {e.entry_date}")
+    if st["oczekujace"]:
+        lines.append(f"Czeka na otwarcie sesji: {st['oczekujace']}")
+    lines += ["", "Wejście = otwarcie sesji po sygnale, wyjście na SL/TP z alertu lub po 20 sesjach, z kosztem spreadu."]
+    return "\n".join(lines)

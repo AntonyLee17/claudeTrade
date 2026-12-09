@@ -36,12 +36,16 @@ jobs:
           path: trade_assistant/output/telegram_offset.json
           key: telegram-offset-${{ github.run_id }}
           restore-keys: telegram-offset-
+      - name: Pobierz dziennik (do komendy /wyniki)
+        run: |
+          git clone -q --depth 1 --branch dziennik "https://github.com/${GITHUB_REPOSITORY}.git" journal_data || true
       - name: Odpowiedz na wiadomości
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           ACCOUNT_SIZE: ${{ vars.ACCOUNT_SIZE || '10000' }}
+          JOURNAL_PATH: journal_data/dziennik.csv
         run: python main.py bot --once
       - uses: actions/cache/save@v4
         if: always()

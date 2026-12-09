@@ -7,6 +7,7 @@ Użycie:
   python main.py news --once          # jeden cykl (np. dla GitHub Actions)
   python main.py bot                  # rozmowa w Telegramie: /analiza NVDA, /rynek pl, /newsy TSLA
   python main.py bot --once           # obsłuż zaległe wiadomości i zakończ (GitHub Actions)
+  python main.py wyniki               # dziennik: ile zarobiły wysłane sygnały
   python main.py backtest             # test strategii na historii
   python main.py backtest --tickers AAPL,PKN.WA
 """
@@ -20,7 +21,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from assistant import backtest, data, news_watch, notifier, scanner, sentiment, telegram_bot
+from assistant import backtest, data, journal, news_watch, notifier, scanner, sentiment, telegram_bot
 from assistant.config import settings
 from assistant.universe import BENCHMARKS, build_universe, market_of
 
@@ -46,14 +47,35 @@ def _already_sent(res: scanner.ScanResult) -> list:
     return fresh
 
 
+def update_journal(res: scanner.ScanResult) -> str:
+    """Rozlicza otwarte sygnały z dziennika i dopisuje nowe. Zwraca tekst o zamkniętych pozycjach."""
+    j = journal.Journal(settings.journal_path, settings.journal_max_hold)
+    closed = []
+    tickers = j.open_tickers()
+    if tickers:
+        frames = data.download(tickers, "1y", "1d", fallback=settings.data_fallback)
+        closed = j.update(frames)
+    added = j.add_signals(res.signals)
+    j.save()
+    log.info("Dziennik: %d rozliczonych, %d nowych, %d w toku", len(closed), len(added), len(j.open_tickers()))
+    return journal.format_closed(closed)
+
+
 def cmd_scan(only_new: bool = False) -> scanner.ScanResult:
     res = scanner.scan(settings, analyst=_analyst())
     paths = notifier.save(res, settings.output_dir)
     if only_new:
         res.signals = _already_sent(res)
+    try:
+        closed_text = update_journal(res)
+    except Exception:  # noqa: BLE001 - błąd dziennika nie może blokować alertu
+        log.exception("Błąd dziennika wyników")
+        closed_text = ""
     text = notifier.format_report(res)
+    if closed_text:
+        text += "\n\n" + closed_text
     print(text)
-    if res.signals or not only_new:
+    if res.signals or closed_text or not only_new:
         if notifier.send_telegram(text, settings.telegram_token, settings.telegram_chat_id):
             log.info("Wysłano alert na Telegram")
     log.info("Raport: %s", paths["html"])
@@ -107,6 +129,15 @@ def cmd_bot(once: bool) -> None:
         bot.run_forever()
 
 
+def cmd_results() -> None:
+    j = journal.Journal(settings.journal_path, settings.journal_max_hold)
+    tickers = j.open_tickers()
+    if tickers:
+        j.update(data.download(tickers, "1y", "1d", fallback=settings.data_fallback))
+        j.save()
+    print(journal.format_summary(j, settings.account_size, settings.risk_per_trade_pct))
+
+
 def cmd_backtest(tickers: list[str] | None, period: str) -> None:
     universe = {t: market_of(t) for t in tickers} if tickers else build_universe(settings.markets, settings.extra_tickers)
     benches = {m: BENCHMARKS[m] for m in set(universe.values()) if m in BENCHMARKS}
@@ -139,7 +170,7 @@ def cmd_backtest(tickers: list[str] | None, period: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["scan", "run", "news", "bot", "backtest"])
+    p.add_argument("command", choices=["scan", "run", "news", "bot", "wyniki", "backtest"])
     p.add_argument("--once", action="store_true", help="news/bot: tylko jeden cykl")
     p.add_argument("--tickers", help="lista tickerów po przecinku (backtest)")
     p.add_argument("--period", default="5y", help="okres backtestu, np. 3y, 5y, 10y")
@@ -158,6 +189,8 @@ def main(argv: list[str] | None = None) -> int:
         cmd_news(args.once)
     elif args.command == "bot":
         cmd_bot(args.once)
+    elif args.command == "wyniki":
+        cmd_results()
     else:
         cmd_backtest(args.tickers.split(",") if args.tickers else None, args.period)
     return 0

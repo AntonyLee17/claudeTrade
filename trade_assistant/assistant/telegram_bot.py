@@ -4,6 +4,7 @@ Komendy:
   /analiza NVDA PKN.WA   - pełna analiza spółek (technika + newsy + poziomy SL/TP)
   /rynek pl              - skan całego rynku: us, us_full, pl, de
   /newsy TSLA            - najnowsze newsy o spółce z oceną Claude'a
+  /wyniki                - dziennik wyników wysłanych sygnałów
   /pomoc                 - lista komend
   samo "NVDA" albo "orlen" też działa jak /analiza
 
@@ -21,7 +22,7 @@ from pathlib import Path
 import numpy as np
 import requests
 
-from . import data, news, notifier, risk, scanner, sentiment
+from . import data, journal, news, notifier, risk, scanner, sentiment
 from .config import Settings
 from .signals import direction_from_score, explain, score_frame
 from .universe import BENCHMARKS, DE, PL, US, market_of
@@ -56,6 +57,7 @@ HELP = """🤖 Co potrafię:
 /analiza NVDA - analiza spółki (możesz podać do 5: /analiza AAPL PKN.WA SAP.DE)
 /rynek pl - przeskanuj cały rynek: us, us_full, pl, de
 /newsy TSLA - najnowsze newsy o spółce z oceną
+/wyniki - dziennik: ile zarobiły wysłane sygnały
 /pomoc - ta lista
 
 Możesz też napisać samą nazwę: NVDA, orlen, cd projekt, rheinmetall.
@@ -194,6 +196,10 @@ def handle(text: str, cfg: Settings, analyst, reply) -> None:
 
     if cmd in ("/start", "/pomoc", "/help"):
         reply(HELP)
+        return
+    if cmd in ("/wyniki", "/dziennik"):
+        j = journal.Journal(cfg.journal_path, cfg.journal_max_hold)
+        reply(journal.format_summary(j, cfg.account_size, cfg.risk_per_trade_pct))
         return
     if cmd == "/rynek":
         m = arg.strip().lower() or "us"
