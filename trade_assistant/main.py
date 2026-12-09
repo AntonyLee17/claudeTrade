@@ -150,6 +150,36 @@ def scan_due(now: datetime, scan_time: str, last_scan: str) -> bool:
     return (now.hour, now.minute) >= (hh, mm) and last_scan != now.strftime("%Y-%m-%d")
 
 
+BUSY = threading.Lock()  # trwa wieczorny skan - nie restartuj wtedy bota do aktualizacji
+UPDATE_CHECK_MIN = 60
+
+
+def update_watcher() -> None:
+    """Wątek: co godzinę sprawdza, czy na GitHubie jest nowa wersja. Jeśli tak - kończy program,
+    a start_bot.bat po 30 s uruchamia update.py (pobranie nowej wersji) i bota od nowa."""
+    import os
+
+    import update
+
+    if not update.installed_sha():
+        # pierwsze uruchomienie bez update.py w .bat - zapamiętaj obecną wersję, bez restartu
+        sha = update.update_available()
+        if sha:
+            update.save_sha(sha)
+    while True:
+        time.sleep(UPDATE_CHECK_MIN * 60)
+        try:
+            sha = update.update_available()
+            if not sha or not BUSY.acquire(blocking=False):
+                continue
+            log.info("Jest nowa wersja bota (%s) - restart i aktualizacja", sha[:7])
+            notifier.send_telegram("🔄 Jest nowa wersja bota - aktualizuję się, wracam za ok. minutę.",
+                                   settings.telegram_token, settings.telegram_chat_id)
+            os._exit(3)  # start_bot.bat: update.py + ponowny start
+        except Exception:  # noqa: BLE001
+            log.exception("Sprawdzanie aktualizacji")
+
+
 def scan_scheduler() -> None:
     """Wątek: codzienny skan sygnałów + rozliczenie dziennika o SCAN_TIME (czas lokalny komputera)."""
     marker = Path(settings.output_dir) / "last_scan.txt"
@@ -160,7 +190,8 @@ def scan_scheduler() -> None:
             last = marker.read_text().strip() if marker.exists() else ""
             if scan_due(now, settings.scan_time, last):
                 log.info("Pora na wieczorny skan sygnałów")
-                cmd_scan()
+                with BUSY:
+                    cmd_scan()
                 marker.parent.mkdir(parents=True, exist_ok=True)
                 marker.write_text(now.strftime("%Y-%m-%d"))
         except Exception:  # noqa: BLE001
@@ -178,9 +209,10 @@ def cmd_serve() -> None:
         log.info("Pobrano dotychczasowy dziennik z GitHuba")
     threading.Thread(target=cmd_news, args=(False,), name="newsy", daemon=True).start()
     threading.Thread(target=scan_scheduler, name="skan", daemon=True).start()
+    threading.Thread(target=update_watcher, name="aktualizacje", daemon=True).start()
     notifier.send_telegram(
         f"🟢 Bot działa na komputerze.\n• pisz do mnie normalnie, np. „co sądzisz o orlenie?”\n• newsy co {settings.news_interval_min} min\n"
-        f"• sygnały LONG/SHORT w dni robocze o {settings.scan_time}",
+        f"• sygnały LONG/SHORT w dni robocze o {settings.scan_time}\n• sam się aktualizuję, gdy jest nowa wersja",
         settings.telegram_token, settings.telegram_chat_id)
     log.info("Bot działa. Zostaw to okno otwarte. Zamknięcie okna = wyłączenie bota.")
     cmd_bot(once=False)
