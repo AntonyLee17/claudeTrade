@@ -96,7 +96,8 @@ def cmd_news(once: bool) -> None:
 def cmd_backtest(tickers: list[str] | None, period: str) -> None:
     universe = {t: market_of(t) for t in tickers} if tickers else build_universe(settings.markets, settings.extra_tickers)
     benches = {m: BENCHMARKS[m] for m in set(universe.values()) if m in BENCHMARKS}
-    frames = data.download(list(universe) + list(benches.values()), period, settings.interval)
+    frames = data.download(list(universe) + list(benches.values()), period, settings.interval,
+                           fallback=settings.data_fallback)
     all_trades = []
     for t, m in universe.items():
         if t not in frames:

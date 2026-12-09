@@ -118,6 +118,7 @@ Plik `.github/workflows/trade-signals.yml` uruchamia skan w dni robocze o 21:40 
 | `MARKETS` | `us,pl,de` | `us_full` = całe S&P 500 |
 | `EXTRA_TICKERS` | - | własne spółki, np. `PLTR,CDR.WA,RHM.DE` |
 | `INTERVAL` | `1d` | `1d` swing, `1h` daytrading |
+| `DATA_FALLBACK` | `true` | Stooq.pl jako zapas, gdy Yahoo nie zwróci danych |
 | `SIGNAL_THRESHOLD` | `55` | wyżej = mniej sygnałów, ale mocniejszych |
 | `ALLOW_SHORT` | `true` | SHORT na XTB wymaga **CFD na akcje** (zwykłych akcji nie da się sprzedać na krótko) |
 | `ACCOUNT_SIZE` | `10000` | kapitał w PLN |
@@ -128,7 +129,8 @@ Plik `.github/workflows/trade-signals.yml` uruchamia skan w dni robocze o 21:40 
 
 ## Ograniczenia, o których musisz wiedzieć
 
-- **XTB nie ma już publicznego API**, więc bot tylko podaje sygnały, a zlecenia składasz ręcznie w xStation. Dane pochodzą z Yahoo Finance i mogą się minimalnie różnić od kursów XTB (spread).
+- **XTB nie ma już publicznego API**, więc bot tylko podaje sygnały, a zlecenia składasz ręcznie w xStation.
+- **Dane pochodzą z Yahoo Finance.** Gdy Yahoo nie zwróci danych dla jakiejś spółki, bot pobiera ją ze **Stooq.pl** (tylko świece dzienne, wyłączysz to przez `DATA_FALLBACK=false`). Oba źródła są darmowe i nieoficjalne. Ceny mogą się minimalnie różnić od kursów XTB ze względu na spread.
 - Backtest nie uwzględnia newsów, bo nie ma archiwum nagłówków. Mierzy tylko część techniczną.
 - CFD to dźwignia i opłaty swapowe za trzymanie pozycji przez noc. Przy SHORT na CFD licz się z kosztem swapu.
 - Skan w trakcie sesji używa jeszcze niezamkniętej świecy dziennej. Najbardziej wiarygodny jest skan po zamknięciu sesji.

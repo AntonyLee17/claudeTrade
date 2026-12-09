@@ -48,6 +48,7 @@ class Settings:
     # --- Dane ---
     interval: str = _env("INTERVAL", "1d")  # 1d = swing; 1h = daytrading
     history_period: str = _env("HISTORY_PERIOD", "2y")
+    data_fallback: bool = _env("DATA_FALLBACK", True)  # Stooq.pl jako zapas, gdy Yahoo nie zwróci danych
 
     # --- Filtry płynności (odrzucamy martwe spółki) ---
     min_price: float = _env("MIN_PRICE", 2.0)
