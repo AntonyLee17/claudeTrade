@@ -91,6 +91,10 @@ class Settings:
             "WATCHLIST", "AAPL,MSFT,NVDA,AMZN,GOOGL,META,TSLA,AMD,NFLX,PLTR").split(",") if t.strip()]
     )
 
+    # --- Dziennik wyników sygnałów ---
+    journal_path: str = _env("JOURNAL_PATH", str(Path(__file__).resolve().parent.parent / "output" / "dziennik.csv"))
+    journal_max_hold: int = _env("JOURNAL_MAX_HOLD", 20)  # po ilu sesjach zamykamy pozycję "czasowo"
+
     # --- Tryb autonomiczny ---
     loop_minutes: int = _env("LOOP_MINUTES", 60)
     output_dir: str = _env("OUTPUT_DIR", str(Path(__file__).resolve().parent.parent / "output"))

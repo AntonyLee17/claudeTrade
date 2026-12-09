@@ -53,7 +53,8 @@ cp .env.example .env      # uzupełnij ustawienia
 python main.py scan        # jednorazowy skan: wynik w konsoli, output/report.html i na Telegramie
 python main.py run         # tryb autonomiczny: skan co LOOP_MINUTES, każdy sygnał wysyłany raz dziennie
 python main.py news        # newsy na bieżąco: sprawdza media co 5 min, ważne wysyła na Telegram
-python main.py bot         # rozmowa w Telegramie: /analiza NVDA, /rynek pl, /newsy TSLA
+python main.py bot         # rozmowa w Telegramie: /analiza NVDA, /rynek pl, /newsy TSLA, /wyniki
+python main.py wyniki      # dziennik: ile zarobiły wysłane sygnały
 python main.py backtest    # test strategii na 5 latach historii
 python main.py backtest --tickers AAPL,NVDA,PKN.WA --period 10y
 ```
@@ -69,6 +70,7 @@ Napisz do swojego bota w Telegramie:
 | `orlen`, `cd projekt`, `NVDA` | sama nazwa albo ticker działa jak `/analiza` |
 | `/rynek pl` | skan całego rynku: `us`, `us_full`, `pl`, `de` |
 | `/newsy TSLA` | najnowsze nagłówki o spółce z oceną |
+| `/wyniki` | dziennik: ile zarobiły wysłane sygnały |
 | `/pomoc` | lista komend |
 
 Bot odpowiada **tylko na wiadomości z Twojego czatu** (`TELEGRAM_CHAT_ID`), więc obcy nie mogą go używać.
@@ -76,6 +78,22 @@ Bot odpowiada **tylko na wiadomości z Twojego czatu** (`TELEGRAM_CHAT_ID`), wi�
 Bot może działać na dwa sposoby:
 - **W GitHub Actions** (workflow *Telegram bot*): sprawdza wiadomości co około 5 minut, codziennie w godzinach 5:00-23:00 UTC. Odpowiedź przychodzi z opóźnieniem 5-15 minut.
 - **Na własnym komputerze:** `python main.py bot`. Odpowiada od razu, ale komputer musi być włączony.
+
+## Dziennik wyników sygnałów
+
+Każdy wysłany sygnał trafia do dziennika. Przy kolejnych skanach bot sprawdza, co by się stało, gdybyś go zagrał:
+
+- **wejście:** po cenie otwarcia sesji następnej po sygnale,
+- **wyjście:** na Stop Loss albo Take Profit z alertu, a jeśli żadnego nie osiągnie, po 20 sesjach (`JOURNAL_MAX_HOLD`),
+- **koszt:** od wyniku odejmowany jest spread,
+- **brak duplikatów:** ta sama spółka w tym samym kierunku nie jest dopisywana drugi raz, dopóki pozycja jest otwarta.
+
+Wynik liczony jest w **R**: 1R to kwota ryzykowana na Stop Lossie. +2R oznacza zysk dwa razy większy niż ryzyko.
+
+Gdzie zobaczysz wyniki:
+- **wieczorny alert** zawiera listę sygnałów rozliczonych tego dnia,
+- **`/wyniki` w Telegramie** albo `python main.py wyniki` pokazuje trafność, średni i łączny wynik w R (z przeliczeniem na PLN), wyniki osobno dla LONG/SHORT i każdego rynku oraz otwarte pozycje,
+- **plik `dziennik.csv`** na gałęzi `dziennik` w repozytorium. W GitHub Actions bot sam go tam zapisuje, a lokalnie trafia do `output/dziennik.csv`.
 
 ## Newsy na bieżąco (co 5 minut)
 
