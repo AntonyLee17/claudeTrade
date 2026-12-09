@@ -47,3 +47,22 @@ def test_server_state_and_forbidden(tmp_path, monkeypatch):
             assert e.code == 403
     finally:
         server.shutdown()
+
+
+def test_chart_api(tmp_path, monkeypatch):
+    import numpy as np
+    import pandas as pd
+
+    idx = pd.bdate_range(end="2026-12-09", periods=300)
+    close = np.linspace(50, 80, 300)
+    df = pd.DataFrame({"Open": close, "High": close + 1, "Low": close - 1, "Close": close, "Volume": 1e6}, index=idx)
+    monkeypatch.setattr(dashboard.data, "download", lambda *a, **k: {"NVDA": df})
+    c = Settings()
+    c.output_dir = str(tmp_path)
+    app = dashboard.App(c)
+    out = app.chart("nvda", "3m")
+    assert out["ticker"] == "NVDA" and len(out["rows"]) == 63
+    date, o, h, low, cl, vol, e50, e200 = out["rows"][-1]
+    assert date == "2026-12-09" and h > low and e50 is not None and e200 is not None
+    monkeypatch.setattr(dashboard.data, "download", lambda *a, **k: {})
+    assert "error" in dashboard.App(c).chart("XXXX")
