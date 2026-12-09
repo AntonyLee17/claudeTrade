@@ -38,13 +38,14 @@ def evaluate_ticker(df: pd.DataFrame, bench_ret60: pd.Series | None, cfg: Settin
     """Ocena techniczna ostatniej świecy. Zwraca (wiersz, kierunek) lub None, gdy spółka odpada."""
     if len(df) < 220:
         return None
-    d = score_frame(df, bench_ret60)
+    d = score_frame(df, bench_ret60, cfg.ichimoku_score)
     last = d.iloc[-1]
     if last["Close"] < cfg.min_price or not (last["turnover20"] >= cfg.min_avg_turnover):
         return None
     if np.isnan(last["atr"]) or last["atr"] <= 0:
         return None
-    direction = direction_from_score(last["score"], last["Close"], last["ema200"], cfg.signal_threshold, cfg.allow_short)
+    direction = direction_from_score(last["score"], last["Close"], last["ema200"], cfg.signal_threshold, cfg.allow_short,
+                                     int(last["regime"]) if cfg.trend_filter else None)
     return last, direction
 
 
@@ -141,6 +142,7 @@ def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: 
                 news_score=tick_sent.score if tick_sent.source != "none" else None,
                 news_summary=tick_sent.summary,
                 headlines=[h.title for h in heads[:5]],
+                regime=int(last["regime"]),
             )
         )
 

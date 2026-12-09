@@ -73,6 +73,10 @@ class Settings:
     block_on_strong_news: int = _env("BLOCK_ON_STRONG_NEWS", 60)  # silne newsy przeciwne => blokada sygnału
 
     # --- Claude (opcjonalnie; bez klucza działa analiza słownikowa) ---
+    # Ichimoku w ocenie sygnałów (tylko spółki w trendzie) i filtr "sygnał tylko w trendzie".
+    # Domyślnie wyłączone - włącz, gdy `python main.py porownanie` pokaże, że poprawiają wyniki.
+    ichimoku_score: bool = _env("ICHIMOKU_SCORE", False)
+    trend_filter: bool = _env("TREND_FILTER", False)
     claude_model: str = _env("CLAUDE_MODEL", "claude-opus-5-5")
     use_claude: bool = _env("USE_CLAUDE", True)
 

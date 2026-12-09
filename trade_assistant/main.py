@@ -290,9 +290,26 @@ def cmd_backtest(tickers: list[str] | None, period: str) -> None:
             print("\n⚠️  Strategia na tych danych NIE zarabia. Zmień parametry zanim zaryzykujesz pieniądze.")
 
 
+def cmd_compare(period: str) -> None:
+    """Porównanie: obecna strategia vs tylko w trendzie vs trend + Ichimoku (wynik też na Telegram)."""
+    universe = build_universe(settings.markets, settings.extra_tickers)
+    benches = {m: BENCHMARKS[m] for m in set(universe.values()) if m in BENCHMARKS}
+    log.info("Porównanie strategii: pobieram %s danych dla %d spółek (kilka minut)...", period, len(universe))
+    frames = data.download(list(universe) + list(benches.values()), period, settings.interval,
+                           fallback=settings.data_fallback)
+    res = backtest.compare_variants(frames, universe, benches, settings)
+    text = backtest.format_comparison(res, period, sum(1 for t in universe if t in frames))
+    print(text)
+    out = Path(settings.output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "porownanie.json").write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")
+    if settings.telegram_token and settings.telegram_chat_id:
+        notifier.send_telegram(text, settings.telegram_token, settings.telegram_chat_id)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["scan", "run", "news", "bot", "wyniki", "serve", "backtest", "ikona"])
+    p.add_argument("command", choices=["scan", "run", "news", "bot", "wyniki", "serve", "backtest", "ikona", "porownanie"])
     p.add_argument("--once", action="store_true", help="news/bot: tylko jeden cykl")
     p.add_argument("--tickers", help="lista tickerów po przecinku (backtest)")
     p.add_argument("--period", default="5y", help="okres backtestu, np. 3y, 5y, 10y")
@@ -322,6 +339,8 @@ def main(argv: list[str] | None = None) -> int:
         cmd_serve()
     elif args.command == "ikona":
         cmd_icon()
+    elif args.command == "porownanie":
+        cmd_compare(args.period)
     else:
         cmd_backtest(args.tickers.split(",") if args.tickers else None, args.period)
     return 0

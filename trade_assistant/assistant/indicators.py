@@ -47,6 +47,65 @@ def adx(df: pd.DataFrame, n: int = 14) -> pd.Series:
     return dx.ewm(alpha=1 / n, adjust=False).mean().fillna(0)
 
 
+ICHI_TENKAN, ICHI_KIJUN, ICHI_SPAN_B, ICHI_SHIFT = 9, 26, 52, 26
+
+
+def _mid(df: pd.DataFrame, n: int) -> pd.Series:
+    return (df["High"].rolling(n).max() + df["Low"].rolling(n).min()) / 2
+
+
+def ichimoku(df: pd.DataFrame) -> pd.DataFrame:
+    """Linie Ichimoku (9/26/52). Bez zaglądania w przyszłość:
+    cloud_a/cloud_b = chmura POD dzisiejszą ceną (policzona 26 sesji temu),
+    lead_a/lead_b   = chmura rysowana 26 sesji DO PRZODU (policzona dziś),
+    chikou_ok       = porównanie dzisiejszego zamknięcia z ceną sprzed 26 sesji."""
+    out = pd.DataFrame(index=df.index)
+    out["tenkan"] = _mid(df, ICHI_TENKAN)
+    out["kijun"] = _mid(df, ICHI_KIJUN)
+    out["lead_a"] = (out["tenkan"] + out["kijun"]) / 2
+    out["lead_b"] = _mid(df, ICHI_SPAN_B)
+    out["cloud_a"] = out["lead_a"].shift(ICHI_SHIFT)
+    out["cloud_b"] = out["lead_b"].shift(ICHI_SHIFT)
+    out["chikou_diff"] = df["Close"] - df["Close"].shift(ICHI_SHIFT)
+    return out
+
+
+TREND_ADX = 25
+STRONG_TREND_ADX = 35
+
+
+def regime(d: pd.DataFrame) -> pd.Series:
+    """Reżim rynku dla każdej świecy: 2 mocny wzrostowy, 1 wzrostowy, 0 konsolidacja,
+    -1 spadkowy, -2 mocny spadkowy.
+
+    Trend = ADX >= 25, EMA50 i EMA200 w jednym kierunku, EMA50 nachylona zgodnie z trendem
+    i cena POZA chmurą Ichimoku (cena w chmurze = brak trendu).
+    Mocny = dodatkowo ADX >= 35 i pełne potwierdzenie Ichimoku: Tenkan po właściwej stronie Kijun,
+    chmura przed ceną w kolorze trendu i Chikou potwierdza."""
+    c = d["Close"]
+    top = d[["cloud_a", "cloud_b"]].max(axis=1)
+    bot = d[["cloud_a", "cloud_b"]].min(axis=1)
+    slope = d["ema50"] - d["ema50"].shift(10)
+    trending = d["adx"] >= TREND_ADX
+    up = trending & (c > d["ema200"]) & (d["ema50"] > d["ema200"]) & (slope > 0) & (c > top)
+    down = trending & (c < d["ema200"]) & (d["ema50"] < d["ema200"]) & (slope < 0) & (c < bot)
+    strong = d["adx"] >= STRONG_TREND_ADX
+    up_strong = up & strong & (d["tenkan"] > d["kijun"]) & (d["lead_a"] > d["lead_b"]) & (d["chikou_diff"] > 0)
+    down_strong = down & strong & (d["tenkan"] < d["kijun"]) & (d["lead_a"] < d["lead_b"]) & (d["chikou_diff"] < 0)
+    out = np.select([up_strong, up, down_strong, down], [2, 1, -2, -1], default=0)
+    return pd.Series(out, index=d.index)
+
+
+REGIME_ICON = {2: "🌤️", 1: "🌥️", 0: "", -1: "🌧️", -2: "⛈️"}
+REGIME_NAME = {2: "mocny trend wzrostowy", 1: "trend wzrostowy", 0: "konsolidacja (brak trendu)",
+               -1: "trend spadkowy", -2: "mocny trend spadkowy"}
+
+
+def regime_label(r: int | float | None) -> str:
+    r = 0 if r is None or r != r else int(r)
+    return f"{REGIME_ICON[r]} {REGIME_NAME[r]}".strip()
+
+
 def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     """Dodaje do OHLCV wszystkie kolumny używane przez silnik sygnałów."""
     out = df.copy()
@@ -65,4 +124,6 @@ def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     out["turnover20"] = (out["Close"] * out["Volume"]).rolling(20).mean()
     out["ret20"] = c.pct_change(20)
     out["ret60"] = c.pct_change(60)
+    out = out.join(ichimoku(out))
+    out["regime"] = regime(out)
     return out

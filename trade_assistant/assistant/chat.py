@@ -42,6 +42,8 @@ Zasady:
 • Weryfikuj informacje: opieraj wnioski na newsach potwierdzonych w kilku źródłach albo z agencji
   (Reuters, Bloomberg, PAP, ESPI/EBI). Pojedyncze doniesienia nazywaj niepotwierdzonymi, a wpisy z Reddita
   - nastrojami/plotkami, nie faktami. Nie zmieniaj oceny sygnału na podstawie niepotwierdzonego newsa.
+• Analiza spółki podaje reżim trendu: 🌤️ mocny wzrostowy, 🌥️ wzrostowy, 🌧️ spadkowy, ⛈️ mocny spadkowy,
+  bez ikony = konsolidacja. Ichimoku interpretuj tylko w trendzie; w konsolidacji mów, że sygnały są mniej pewne.
 • Na końcu odpowiedzi z konkretną rekomendacją dodaj krótko: "To nie jest porada inwestycyjna."
 """
 

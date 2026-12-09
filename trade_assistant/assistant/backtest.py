@@ -33,8 +33,12 @@ class Trade:
 
 
 def backtest_ticker(ticker: str, df: pd.DataFrame, cfg: Settings, bench_ret60: pd.Series | None = None,
-                    max_hold: int = 20, cost_pct: float = 0.2) -> list[Trade]:
-    d = score_frame(df, bench_ret60)
+                    max_hold: int = 20, cost_pct: float = 0.2, use_ichimoku: bool | None = None,
+                    trend_filter: bool | None = None) -> list[Trade]:
+    use_ichimoku = cfg.ichimoku_score if use_ichimoku is None else use_ichimoku
+    trend_filter = cfg.trend_filter if trend_filter is None else trend_filter
+    d = score_frame(df, bench_ret60, use_ichimoku)
+    reg = d["regime"].to_numpy()
     o, h, l, c = (d[k].to_numpy() for k in ("Open", "High", "Low", "Close"))
     score, ema200, atr = d["score"].to_numpy(), d["ema200"].to_numpy(), d["atr"].to_numpy()
     turnover = d["turnover20"].to_numpy()
@@ -45,7 +49,8 @@ def backtest_ticker(ticker: str, df: pd.DataFrame, cfg: Settings, bench_ret60: p
         if c[i] < cfg.min_price or not (turnover[i] >= cfg.min_avg_turnover):
             i += 1
             continue
-        direction = direction_from_score(score[i], c[i], ema200[i], cfg.signal_threshold, cfg.allow_short)
+        direction = direction_from_score(score[i], c[i], ema200[i], cfg.signal_threshold, cfg.allow_short,
+                                         int(reg[i]) if trend_filter else None)
         if direction is None or np.isnan(atr[i]):
             i += 1
             continue
@@ -99,3 +104,89 @@ def summarize(trades: list[Trade]) -> dict:
         "max_drawdown_R": round(dd, 1),
         "wg_kierunku": by_dir,
     }
+
+
+# ------------------------------------------------------------------ porównanie wariantów
+VARIANTS = [
+    ("Obecna strategia", False, False),
+    ("Tylko w trendzie", False, True),
+    ("Trend + Ichimoku", True, True),
+    ("Ichimoku bez filtra", True, False),
+]
+
+
+def compare_variants(frames: dict[str, pd.DataFrame], universe: dict[str, str], benches: dict[str, str],
+                     cfg: Settings) -> dict[str, dict]:
+    """Ta sama historia, cztery warianty. Każdy wynik ma też podział na pierwszą i drugą połowę okresu,
+    żeby było widać, czy przewaga jest stała, czy przypadkowa."""
+    bench_ret = {}
+    for m, b in benches.items():
+        if b in frames:
+            bench_ret[m] = frames[b]["Close"].pct_change(60)
+    out: dict[str, dict] = {}
+    all_dates = sorted({d for t in universe if t in frames for d in frames[t].index})
+    mid = str(all_dates[len(all_dates) // 2].date()) if all_dates else ""
+    for name, ichi, trend in VARIANTS:
+        trades: list[Trade] = []
+        for t, m in universe.items():
+            if t in frames and len(frames[t]) >= 260:
+                trades += backtest_ticker(t, frames[t], cfg, bench_ret.get(m), use_ichimoku=ichi, trend_filter=trend)
+        stats = summarize(trades)
+        stats["1_polowa"] = summarize([x for x in trades if x.entry_date < mid])
+        stats["2_polowa"] = summarize([x for x in trades if x.entry_date >= mid])
+        out[name] = stats
+    return out
+
+
+def format_comparison(res: dict[str, dict], period: str, n_tickers: int) -> str:
+    def cell(st: dict, key: str, fmt: str = "{}") -> str:
+        v = st.get(key)
+        return "–" if v is None else fmt.format(v)
+
+    lines = [f"🧪 Porównanie strategii · {period} · {n_tickers} spółek", ""]
+    base = res.get("Obecna strategia", {})
+    for name, st in res.items():
+        if not st.get("transakcje"):
+            lines.append(f"{name}: brak transakcji")
+            continue
+        h1, h2 = st["1_polowa"], st["2_polowa"]
+        lines += [
+            f"▪️ {name}",
+            f"   transakcje {st['transakcje']} · skuteczność {st['win_rate_%']}% · średnio {st['sredni_R']:+.3f} R",
+            f"   suma {st['suma_R']:+.1f} R · profit factor {st['profit_factor']} · max obsunięcie {st['max_drawdown_R']} R",
+            f"   1. połowa {cell(h1, 'sredni_R', '{:+.3f}')} R · 2. połowa {cell(h2, 'sredni_R', '{:+.3f}')} R",
+        ]
+    lines.append("")
+    best = verdict(res)
+    if best and best != "Obecna strategia":
+        flags = {"Tylko w trendzie": "TREND_FILTER=true",
+                 "Trend + Ichimoku": "TREND_FILTER=true i ICHIMOKU_SCORE=true",
+                 "Ichimoku bez filtra": "ICHIMOKU_SCORE=true"}[best]
+        lines.append(f"✅ Lepszy wariant: {best} (średni wynik wyższy o "
+                     f"{res[best]['sredni_R'] - base.get('sredni_R', 0):+.3f} R, przewaga w obu połowach okresu).")
+        lines.append(f"Aby włączyć: dopisz w .env {flags} i uruchom bota ponownie.")
+    else:
+        lines.append("➖ Żaden wariant nie jest wyraźnie i stabilnie lepszy od obecnej strategii - zostawiamy bez zmian.")
+    lines.append("Backtest nie uwzględnia newsów; wyniki z przeszłości nie gwarantują przyszłych.")
+    return "\n".join(lines)
+
+
+def verdict(res: dict[str, dict], min_gain_r: float = 0.03, min_trades: int = 30) -> str | None:
+    """Wariant wyraźnie lepszy od obecnego: wyższy średni R o min_gain_r w CAŁYM okresie i w OBU połowach,
+    co najmniej min_trades transakcji i obsunięcie nie większe niż 1.25x obecnego. Inaczej None."""
+    base = res.get("Obecna strategia", {})
+    if not base.get("transakcje"):
+        return None
+    best, best_gain = None, 0.0
+    for name, st in res.items():
+        if name == "Obecna strategia" or st.get("transakcje", 0) < min_trades:
+            continue
+        gain = st["sredni_R"] - base["sredni_R"]
+        halves_ok = all(
+            st[h].get("transakcje") and base[h].get("transakcje")
+            and st[h]["sredni_R"] - base[h]["sredni_R"] >= min_gain_r / 2
+            for h in ("1_polowa", "2_polowa"))
+        dd_ok = st["max_drawdown_R"] <= max(base["max_drawdown_R"] * 1.25, 3)
+        if gain >= min_gain_r and halves_ok and dd_ok and gain > best_gain:
+            best, best_gain = name, gain
+    return best

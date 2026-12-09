@@ -40,7 +40,8 @@
   .num { text-align: right; }
   .badge { display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; }
   .LONG { color: var(--long); background: var(--long-bg); } .SHORT { color: var(--short); background: var(--short-bg); }
-  .tk { font-weight: 600; }
+  .tk { font-weight: 600; white-space: nowrap; }
+  td.num { white-space: nowrap; }
   .bar { position: relative; height: 8px; width: 140px; background: var(--panel2); border-radius: 4px; overflow: hidden; }
   .bar .mid { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--muted); opacity: .6; }
   .bar .fill { position: absolute; top: 0; bottom: 0; }
@@ -91,6 +92,8 @@
   .chart .tip { position: absolute; pointer-events: none; background: #0f1115ee; border: 1px solid var(--line); border-radius: 8px;
                 padding: 6px 9px; font-size: 12px; white-space: nowrap; display: none; font-variant-numeric: tabular-nums; z-index: 3; }
   .chart .tip b { color: var(--text); }
+  .reg { font-size: 15px; cursor: help; }
+  .regbadge { color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 1px 8px; }
   .chart .msg { color: var(--muted); padding: 30px 0; text-align: center; }
   footer { color: var(--muted); font-size: 12px; padding: 0 20px 18px; }
 </style>
@@ -105,7 +108,8 @@
 <main>
   <div>
     <section>
-      <h2>Sygnały z ostatniego skanu <small id="scanInfo"></small><small style="margin-left:auto">kliknij spółkę → wykres</small></h2>
+      <h2>Sygnały z ostatniego skanu <small id="scanInfo"></small></h2>
+      <div class="sent">Trend: 🌤️ mocny wzrostowy · 🌥️ wzrostowy · 🌧️ spadkowy · ⛈️ mocny spadkowy · bez ikony = konsolidacja · kliknij spółkę → wykres</div>
       <div class="sent" id="sentiment"></div>
       <div id="signals"></div>
     </section>
@@ -208,7 +212,7 @@ function renderSignals(s) {
   t.append(el("tr", {}, ...["Spółka", "", "Ocena", "Wejście", "Teraz", "SL", "TP", "Postęp", "Szt."].map((h, i) => el("th", {class: i > 1 && i < 7 || i === 8 ? "num" : ""}, h))));
   for (const x of sc.signals) {
     const r = el("tr", {class: "row"},
-      el("td", {class: "tk"}, x.ticker), el("td", {}, el("span", {class: "badge " + x.direction}, x.direction)),
+      el("td", {class: "tk"}, x.ticker, " ", regIcon(x.regime)), el("td", {}, el("span", {class: "badge " + x.direction}, x.direction)),
       el("td", {class: "num"}, Math.round(x.final_score)), el("td", {class: "num"}, fmt(x.price)),
       el("td", {class: "num"}, fmt(x.live), " ", el("span", {class: cls(x.change_pct), style: "font-size:12px"}, pct(x.change_pct))),
       el("td", {class: "num"}, fmt(x.stop_loss)), el("td", {class: "num"}, fmt(x.take_profit)),
@@ -245,7 +249,7 @@ function renderPositions(s) {
   t.append(el("tr", {}, ...["Spółka", "", "Status", "Wejście", "Teraz", "SL", "TP", "Wynik", "Postęp"].map((h, i) => el("th", {class: i > 2 && i < 8 ? "num" : ""}, h))));
   for (const x of s.positions) {
     const r = el("tr", {class: "row"},
-      el("td", {class: "tk"}, x.ticker), el("td", {}, el("span", {class: "badge " + x.direction}, x.direction)),
+      el("td", {class: "tk"}, x.ticker, " ", regIcon(x.regime)), el("td", {}, el("span", {class: "badge " + x.direction}, x.direction)),
       el("td", {class: "muted"}, x.status === "OCZEKUJE" ? "czeka na otwarcie" : `otwarta · ${x.sessions} ses.`),
       el("td", {class: "num"}, fmt(x.entry)),
       el("td", {class: "num"}, fmt(x.live), " ", el("span", {class: cls(x.change_pct), style: "font-size:12px"}, pct(x.change_pct))),
@@ -305,7 +309,14 @@ function renderNews(s) {
 
 
 // ------------------------------------------------------------------ wykres świecowy
-const C = {up: "#22c55e", down: "#ef4444", ema50: "#338ced", ema200: "#d28e05", grid: "#2a2f3a", axis: "#8b93a3", entry: "#c9ced8"};
+const C = {up: "#22c55e", down: "#ef4444", ema50: "#338ced", ema200: "#d28e05", tenkan: "#e24d8b", kijun: "#9887ef",
+           grid: "#2a2f3a", axis: "#8b93a3", entry: "#c9ced8"};
+const REG = {2: ["🌤️", "mocny trend wzrostowy"], 1: ["🌥️", "trend wzrostowy"], 0: ["", "konsolidacja"],
+             "-1": ["🌧️", "trend spadkowy"], "-2": ["⛈️", "mocny trend spadkowy"]};
+function regIcon(r) {
+  if (r === null || r === undefined || !REG[r] || !REG[r][0]) return null;
+  return el("span", {class: "reg", title: REG[r][1]}, REG[r][0]);
+}
 const SVGNS = "http://www.w3.org/2000/svg";
 function sv(tag, attrs = {}) { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; }
 function niceTicks(lo, hi, n = 5) {
@@ -324,19 +335,37 @@ function chartBox(ticker, levels) {
                             el("span", {class: "lg"}, el("i", {class: "dash", style: "border-color:" + C.down}), "SL"), "  ",
                             el("span", {class: "lg"}, el("i", {class: "dash", style: "border-color:" + C.up}), "TP"));
   const area = el("div", {class: "chart"}, el("div", {class: "msg"}, "⏳ Ładuję wykres…"));
-  box.append(el("div", {class: "chart-head"}, el("b", {style: "color:var(--text)"}, ticker + " · świece dzienne"), legend, rngWrap), area);
+  const regBadge = el("span", {class: "regbadge", style: "display:none"});
+  const ichiLegend = el("span", {style: "display:none"},
+    el("span", {class: "lg"}, el("i", {style: "background:" + C.tenkan}), "Tenkan"), "  ",
+    el("span", {class: "lg"}, el("i", {style: "background:" + C.kijun}), "Kijun"), "  ",
+    el("span", {class: "lg"}, el("i", {style: "height:8px;background:linear-gradient(90deg,#22c55e55,#ef444455)"}), "chmura"));
+  const ichiBtn = el("button", {title: "Pokaż / ukryj Ichimoku"}, "Ichimoku");
+  let showIchi = null, lastData = null;  // null = automatycznie: tylko gdy jest trend
+  ichiBtn.onclick = ev => { ev.stopPropagation(); showIchi = !(showIchi ?? (lastData && lastData.regime !== 0)); render(); };
+  box.append(el("div", {class: "chart-head"}, el("b", {style: "color:var(--text)"}, ticker + " · świece dzienne"), regBadge, legend, ichiLegend, rngWrap), area);
   let current = "6m";
+  function render() {
+    if (!lastData) return;
+    const on = showIchi ?? lastData.regime !== 0;
+    ichiBtn.className = on ? "on" : ""; ichiLegend.style.display = on ? "" : "none";
+    drawChart(area, lastData.rows, levels, on ? lastData.future : null);
+  }
   for (const [k, label] of [["3m", "3M"], ["6m", "6M"], ["1y", "1R"], ["2y", "2L"]]) {
     const b = el("button", {class: k === current ? "on" : ""}, label);
     b.onclick = ev => { ev.stopPropagation(); rngWrap.querySelectorAll("button").forEach(x => x.classList.remove("on")); b.classList.add("on"); load(k); };
     rngWrap.append(b);
   }
+  rngWrap.prepend(ichiBtn);
   async function load(rng) {
     try {
       const r = await fetch(`/api/chart?t=${encodeURIComponent(ticker)}&range=${rng}`, {headers: H});
       const d = await r.json();
       if (d.error || !d.rows || !d.rows.length) { area.replaceChildren(el("div", {class: "msg"}, d.error || "Brak danych.")); return; }
-      drawChart(area, d.rows, levels);
+      lastData = d;
+      regBadge.style.display = "";
+      regBadge.textContent = d.regime ? `${REG[d.regime][0]} ${REG[d.regime][1]}` : "↔ konsolidacja – Ichimoku ukryte (przycisk Ichimoku pokaże)";
+      render();
     } catch (e) { area.replaceChildren(el("div", {class: "msg"}, "⚠️ Nie udało się pobrać wykresu.")); }
   }
   load(current);
@@ -344,14 +373,19 @@ function chartBox(ticker, levels) {
   return box;
 }
 
-function drawChart(area, rows, levels) {
+function drawChart(area, rows, levels, future) {
   const W = Math.max(480, area.clientWidth || 800), PH = 260, VH = 56, GAP = 14, R = 64, L = 6, T = 8, B = 22;
   const H_ = T + PH + GAP + VH + B;
+  const ichi = !!future, fut = ichi ? future : [];
   let lo = Infinity, hi = -Infinity, vmax = 0;
   for (const r of rows) { lo = Math.min(lo, r[3]); hi = Math.max(hi, r[2]); vmax = Math.max(vmax, r[5]); }
+  if (ichi) {
+    for (const r of rows) for (const v of [r[10], r[11]]) if (v !== null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    for (const f of fut) for (const v of [f[1], f[2]]) if (v !== null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  }
   if (levels) for (const v of [levels.sl, levels.tp, levels.entry]) if (v) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
   const pad = (hi - lo) * 0.05 || 1; lo -= pad; hi += pad;
-  const n = rows.length, bw = (W - L - R) / n, cw = Math.max(1, Math.min(10, bw - 2));
+  const n = rows.length, nAll = n + fut.length, bw = (W - L - R) / nAll, cw = Math.max(1, Math.min(10, bw - 2));
   const x = i => L + bw * i + bw / 2, y = v => T + (hi - v) / (hi - lo) * PH;
   const vy0 = T + PH + GAP + VH, vy = v => vy0 - (vmax ? v / vmax * VH : 0);
   const svg = sv("svg", {viewBox: `0 0 ${W} ${H_}`, height: H_, role: "img", "aria-label": "Wykres świecowy"});
@@ -374,6 +408,20 @@ function drawChart(area, rows, levels) {
     svg.append(sv("rect", {x: x(i) - cw / 2, y: vy(r[5]), width: cw, height: Math.max(0, vy0 - vy(r[5])), fill: up ? C.up : C.down, opacity: .35}));
   }
   const vl = sv("text", {x: W - R + 6, y: T + PH + GAP + 10, fill: C.axis, "font-size": 11}); vl.textContent = "wolumen"; svg.append(vl);
+  // chmura Ichimoku (zielona: Span A > Span B, czerwona: odwrotnie) + przyszła chmura 26 sesji do przodu
+  if (ichi) {
+    const pts = rows.map((r, i) => [i, r[10], r[11]]).concat(fut.map((f, k) => [n + k, f[1], f[2]])).filter(p => p[1] !== null && p[2] !== null);
+    for (let k = 1; k < pts.length; k++) {
+      const [i0, a0, b0] = pts[k - 1], [i1, a1, b1] = pts[k];
+      const green = (a0 + a1) >= (b0 + b1);
+      svg.append(sv("polygon", {points: `${x(i0)},${y(a0)} ${x(i1)},${y(a1)} ${x(i1)},${y(b1)} ${x(i0)},${y(b0)}`,
+                                fill: green ? C.up : C.down, opacity: .14}));
+    }
+    if (fut.length) {
+      svg.append(sv("line", {x1: x(n) - bw / 2, x2: x(n) - bw / 2, y1: T, y2: T + PH, stroke: C.axis, "stroke-width": 1, "stroke-dasharray": "2 4", opacity: .6}));
+      const ft = sv("text", {x: x(n) + 4, y: T + PH - 6, fill: C.axis, "font-size": 11}); ft.textContent = "+26 sesji"; svg.append(ft);
+    }
+  }
   // świece
   for (let i = 0; i < n; i++) {
     const [, o, h, l, c] = rows[i], col = c >= o ? C.up : C.down;
@@ -382,7 +430,8 @@ function drawChart(area, rows, levels) {
     svg.append(sv("rect", {x: x(i) - cw / 2, y: top, width: cw, height: hgt, fill: col, rx: Math.min(1.5, cw / 4)}));
   }
   // EMA
-  for (const [idx, col] of [[6, C.ema50], [7, C.ema200]]) {
+  const lines = [[6, C.ema50], [7, C.ema200]].concat(ichi ? [[8, C.tenkan], [9, C.kijun]] : []);
+  for (const [idx, col] of lines) {
     let d = ""; rows.forEach((r, i) => { if (r[idx] !== null) d += (d ? "L" : "M") + x(i).toFixed(1) + " " + y(r[idx]).toFixed(1); });
     if (d) svg.append(sv("path", {d, fill: "none", stroke: col, "stroke-width": 2, "stroke-linejoin": "round"}));
   }
@@ -406,13 +455,14 @@ function drawChart(area, rows, levels) {
   const tip = el("div", {class: "tip"});
   hit.addEventListener("mousemove", ev => {
     const rect = svg.getBoundingClientRect(), sx = (ev.clientX - rect.left) * W / rect.width;
-    const i = Math.max(0, Math.min(n - 1, Math.floor((sx - L) / bw))), r = rows[i];
+    const i = Math.max(0, Math.min(n - 1, Math.floor((sx - L) / bw))), r = rows[i];  // przyszła chmura bez dymka
     cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("opacity", 1);
     hcross.setAttribute("y1", y(r[4])); hcross.setAttribute("y2", y(r[4])); hcross.setAttribute("opacity", 1);
     const prev = i > 0 ? rows[i - 1][4] : r[1], ch = (r[4] / prev - 1) * 100;
     tip.replaceChildren(el("div", {}, el("b", {}, r[0].split("-").reverse().join(".")), " ", el("span", {class: cls(ch)}, pct(ch))),
       el("div", {}, `O ${fmt(r[1])}  H ${fmt(r[2])}  L ${fmt(r[3])}  C `, el("b", {}, fmt(r[4]))),
-      el("div", {class: "muted"}, `EMA50 ${fmt(r[6])} · EMA200 ${fmt(r[7])} · wol. ${volFmt(r[5])}`));
+      el("div", {class: "muted"}, `EMA50 ${fmt(r[6])} · EMA200 ${fmt(r[7])} · wol. ${volFmt(r[5])}`),
+      ichi ? el("div", {class: "muted"}, `Tenkan ${fmt(r[8])} · Kijun ${fmt(r[9])} · chmura ${fmt(Math.min(r[10], r[11]))}–${fmt(Math.max(r[10], r[11]))}`) : null);
     tip.style.display = "block";
     const px = (x(i) / W) * rect.width, left = px > rect.width * 0.6 ? px - tip.offsetWidth - 14 : px + 14;
     tip.style.left = left + "px"; tip.style.top = "8px";

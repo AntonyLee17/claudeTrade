@@ -154,6 +154,30 @@ Wysyła na Telegram **tylko nowe i ważne** wiadomości. Przykład:
 - **Koszt Claude'a:** do Claude'a trafiają tylko nagłówki z oznakami ważności, czyli słowami typu Fed, wyniki, przejęcie, cła albo spółka z listy obserwowanych. Pozostałe są pomijane bez kosztu. Szacunkowo wychodzi kilka dolarów dziennie na `claude-opus-5-5` i kilka centów na `NEWS_MODEL=claude-haiku-5-5`.
 - **Najbardziej punktualnie** działa na własnym komputerze albo serwerze (np. VPS za kilkanaście zł miesięcznie): `python main.py news`.
 
+## Trend i Ichimoku
+
+Bot codziennie sprawdza, czy spółka jest w trendzie. Trend wymaga spełnienia wszystkich warunków: ADX ≥ 25,
+EMA 50 i EMA 200 w jednym kierunku, EMA 50 nachylona zgodnie z trendem i cena poza chmurą Ichimoku
+(cena w chmurze oznacza brak trendu). „Mocny” trend wymaga ponadto ADX ≥ 35 i pełnego potwierdzenia Ichimoku
+(Tenkan/Kijun, kolor chmury przed ceną, Chikou).
+
+| Ikona | Znaczenie |
+|---|---|
+| 🌤️ | mocny trend wzrostowy |
+| 🌥️ | trend wzrostowy |
+| 🌧️ | trend spadkowy |
+| ⛈️ | mocny trend spadkowy |
+| (brak) | konsolidacja: Ichimoku nie jest brane pod uwagę |
+
+Ikony są w alertach, w `/analiza`, w rozmowie i w panelu. Na wykresie w panelu chmura Ichimoku (z przedłużeniem
+26 sesji do przodu), Tenkan i Kijun **pokazują się tylko przy trendzie**. Przycisk „Ichimoku” pozwala je włączyć ręcznie.
+
+**Czy to poprawia sygnały?** Najpierw sprawdź na historii: `python main.py porownanie --period 5y`
+albo `/porownanie 5y` w Telegramie. Bot porównuje cztery warianty (obecna strategia, tylko w trendzie,
+trend + Ichimoku, Ichimoku bez filtra) na tych samych danych, osobno w pierwszej i drugiej połowie okresu.
+Wariant poleca tylko wtedy, gdy jest lepszy w całym okresie **i** w obu połowach. Włączasz go w `.env`:
+`TREND_FILTER=true` i/lub `ICHIMOKU_SCORE=true` (domyślnie wyłączone).
+
 ## Panel na komputerze (ikona claudeTrade)
 
 Po pierwszym uruchomieniu bota na Windowsie na pulpicie pojawia się ikona **claudeTrade**. Otwiera ona panel

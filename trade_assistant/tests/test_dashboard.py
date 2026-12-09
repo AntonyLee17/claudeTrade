@@ -62,7 +62,9 @@ def test_chart_api(tmp_path, monkeypatch):
     app = dashboard.App(c)
     out = app.chart("nvda", "3m")
     assert out["ticker"] == "NVDA" and len(out["rows"]) == 63
-    date, o, h, low, cl, vol, e50, e200 = out["rows"][-1]
-    assert date == "2026-12-09" and h > low and e50 is not None and e200 is not None
+    date, o, h, low, cl, vol, e50, e200, tenkan, kijun, ca, cb = out["rows"][-1]
+    assert date == "2026-12-09" and h > low and e50 is not None and e200 is not None and kijun is not None
+    assert len(out["future"]) == 26 and out["future"][0][0] > date  # chmura 26 sesji do przodu
+    assert out["regime"] in (-2, -1, 0, 1, 2) and out["regime_label"]
     monkeypatch.setattr(dashboard.data, "download", lambda *a, **k: {})
     assert "error" in dashboard.App(c).chart("XXXX")
