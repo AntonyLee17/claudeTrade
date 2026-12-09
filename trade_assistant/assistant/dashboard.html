@@ -105,6 +105,13 @@
   .reg { font-size: 14px; cursor: help; margin-left: 4px; }
   .regbadge { color: var(--text); }
   .chart .msg { color: var(--muted); padding: 30px 0; text-align: center; max-width: none; }
+  .ichi-info { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px 28px; margin-top: 14px; font-size: 13px; color: var(--text); }
+  .ii { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 10px; }
+  .ii b { font-weight: 600; }
+  .ii .now { margin-top: 3px; }
+  .sw { display: block; width: 14px; height: 3px; border-radius: 2px; margin-top: 8px; }
+  .sw.cloud { height: 10px; margin-top: 4px; background: linear-gradient(90deg, #22c55e55, #ef444455); }
+  .sw.future { height: 10px; margin-top: 4px; background: repeating-linear-gradient(90deg, #22c55e40 0 3px, transparent 3px 6px); }
   details.legend { color: var(--faint); font-size: 12px; margin-top: 10px; }
   details.legend summary { cursor: pointer; }
   footer { color: var(--faint); font-size: 12px; padding: 8px 0 24px; border-top: 1px solid var(--line); }
@@ -366,12 +373,14 @@ function chartBox(ticker, levels) {
   const ichiBtn = el("button", {title: "Pokaż / ukryj Ichimoku"}, "Ichimoku");
   let showIchi = null, lastData = null;  // null = automatycznie: tylko gdy jest trend
   ichiBtn.onclick = ev => { ev.stopPropagation(); showIchi = !(showIchi ?? (lastData && lastData.regime !== 0)); render(); };
-  box.append(el("div", {class: "chart-head"}, regBadge, legend, ichiLegend, rngWrap), area);
+  const ichiInfo = el("div", {class: "ichi-info", style: "display:none"});
+  box.append(el("div", {class: "chart-head"}, regBadge, legend, rngWrap), area, ichiInfo);
   let current = "6m";
   function render() {
     if (!lastData) return;
     const on = showIchi ?? lastData.regime !== 0;
     ichiBtn.className = on ? "on" : ""; ichiLegend.style.display = on ? "" : "none";
+    ichiInfo.style.display = on ? "" : "none"; if (on) ichiDescribe(ichiInfo, lastData);
     drawChart(area, lastData.rows, levels, on ? lastData.future : null);
   }
   for (const [k, label] of [["3m", "3M"], ["6m", "6M"], ["1y", "1R"], ["2y", "2L"]]) {
@@ -394,6 +403,33 @@ function chartBox(ticker, levels) {
   load(current);
   box.onclick = ev => ev.stopPropagation();
   return box;
+}
+
+// opis każdej linii Ichimoku + co pokazuje teraz (z ostatniej świecy)
+function ichiDescribe(box, d) {
+  const r = d.rows[d.rows.length - 1], c = r[4], [tk, kj, a, b] = [r[8], r[9], r[10], r[11]];
+  const f = d.future && d.future.length ? d.future[d.future.length - 1] : null;
+  const side = (v, n) => v === null ? "brak danych" : c > v ? `cena nad ${n} (${fmt(v)})` : `cena pod ${n} (${fmt(v)})`;
+  let cloudNow = "brak danych";
+  if (a !== null && b !== null) {
+    const top = Math.max(a, b), bot = Math.min(a, b);
+    cloudNow = c > top ? "cena nad chmurą – układ wzrostowy" : c < bot ? "cena pod chmurą – układ spadkowy" : "cena w chmurze – brak wyraźnego kierunku";
+    cloudNow += `, grubość ${fmt((top - bot) / c * 100, 1)}% ceny`;
+  }
+  const items = [
+    [C.tenkan, "Tenkan-sen (9)", "Szybka linia: środek między najwyższą a najniższą ceną z 9 sesji. Pokazuje krótkoterminowy kierunek.",
+      side(tk, "Tenkan") + (tk !== null && kj !== null ? (tk > kj ? " · Tenkan nad Kijun = przewaga kupujących" : " · Tenkan pod Kijun = przewaga sprzedających") : "")],
+    [C.kijun, "Kijun-sen (26)", "Linia równowagi: środek zakresu z 26 sesji. Często działa jak wsparcie / opór i jest naturalnym miejscem na stop loss.",
+      side(kj, "Kijun")],
+    ["cloud", "Chmura (Senkou Span A i B)", "Span A = średnia Tenkan i Kijun, Span B = środek zakresu z 52 sesji, obie przesunięte 26 sesji do przodu. Zielona, gdy A > B (presja wzrostowa), czerwona odwrotnie. Grubsza chmura = mocniejsze wsparcie / opór.",
+      cloudNow],
+    ["future", "Przyszła chmura (+26 sesji)", "Część za kropkowaną linią: chmura policzona z dzisiejszych danych, wyznacza strefę wsparcia / oporu na kolejne tygodnie.",
+      f && f[1] !== null && f[2] !== null ? (f[1] >= f[2] ? "na końcu zielona – nastawienie wzrostowe" : "na końcu czerwona – nastawienie spadkowe") + ` (${fmt(Math.min(f[1], f[2]))}–${fmt(Math.max(f[1], f[2]))})` : "brak danych"],
+  ];
+  box.replaceChildren(...items.map(([col, name, what, now]) => {
+    const sw = col === "cloud" ? el("i", {class: "sw cloud"}) : col === "future" ? el("i", {class: "sw future"}) : el("i", {class: "sw", style: "background:" + col});
+    return el("div", {class: "ii"}, sw, el("div", {}, el("b", {}, name), el("div", {class: "muted"}, what), el("div", {class: "now"}, "Teraz: " + now)));
+  }));
 }
 
 function drawChart(area, rows, levels, future) {
@@ -442,7 +478,7 @@ function drawChart(area, rows, levels, future) {
     }
     if (fut.length) {
       svg.append(sv("line", {x1: x(n) - bw / 2, x2: x(n) - bw / 2, y1: T, y2: T + PH, stroke: C.axis, "stroke-width": 1, "stroke-dasharray": "2 4", opacity: .6}));
-      const ft = sv("text", {x: x(n) + 4, y: T + PH - 6, fill: C.axis, "font-size": 11}); ft.textContent = "+26 sesji"; svg.append(ft);
+      const ft = sv("text", {x: x(n) + 4, y: T + 12, fill: C.axis, "font-size": 11, "paint-order": "stroke", stroke: "#0e1014", "stroke-width": 3}); ft.textContent = "+26 sesji"; svg.append(ft);
     }
   }
   // świece
@@ -457,6 +493,17 @@ function drawChart(area, rows, levels, future) {
   for (const [idx, col] of lines) {
     let d = ""; rows.forEach((r, i) => { if (r[idx] !== null) d += (d ? "L" : "M") + x(i).toFixed(1) + " " + y(r[idx]).toFixed(1); });
     if (d) svg.append(sv("path", {d, fill: "none", stroke: col, "stroke-width": 2, "stroke-linejoin": "round"}));
+  }
+  // podpisy na końcach linii (gdy Ichimoku: w pustym miejscu przyszłej chmury), rozsunięte, żeby się nie nakładały
+  if (ichi) {
+    const lr = rows[n - 1];
+    const tags = [[6, C.ema50, "EMA 50"], [7, C.ema200, "EMA 200"], [8, C.tenkan, "Tenkan"], [9, C.kijun, "Kijun"]]
+      .filter(([i]) => lr[i] !== null).map(([i, col, name]) => ({y: y(lr[i]), col, name})).sort((p, q) => p.y - q.y);
+    for (let k = 1; k < tags.length; k++) tags[k].y = Math.max(tags[k].y, tags[k - 1].y + 13);
+    for (const t of tags) {
+      const tx = sv("text", {x: x(n - 1) + 8, y: t.y + 4, fill: t.col, "font-size": 11, "font-weight": 600,
+                             "paint-order": "stroke", stroke: "#0e1014", "stroke-width": 3}); tx.textContent = t.name; svg.append(tx);
+    }
   }
   // poziomy SL / TP / wejście z etykietą po prawej
   if (levels) {
