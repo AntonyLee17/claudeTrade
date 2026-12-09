@@ -5,6 +5,8 @@ Użycie:
   python main.py run                  # tryb autonomiczny: skan co LOOP_MINUTES minut
   python main.py news                 # newsy na bieżąco: sprawdzanie mediów co NEWS_INTERVAL_MIN minut
   python main.py news --once          # jeden cykl (np. dla GitHub Actions)
+  python main.py bot                  # rozmowa w Telegramie: /analiza NVDA, /rynek pl, /newsy TSLA
+  python main.py bot --once           # obsłuż zaległe wiadomości i zakończ (GitHub Actions)
   python main.py backtest             # test strategii na historii
   python main.py backtest --tickers AAPL,PKN.WA
 """
@@ -18,7 +20,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from assistant import backtest, data, news_watch, notifier, scanner, sentiment
+from assistant import backtest, data, news_watch, notifier, scanner, sentiment, telegram_bot
 from assistant.config import settings
 from assistant.universe import BENCHMARKS, build_universe, market_of
 
@@ -93,6 +95,18 @@ def cmd_news(once: bool) -> None:
         time.sleep(max(30.0, settings.news_interval_min * 60 - (time.time() - started)))
 
 
+def cmd_bot(once: bool) -> None:
+    if not settings.telegram_token or not settings.telegram_chat_id:
+        log.error("Ustaw TELEGRAM_BOT_TOKEN i TELEGRAM_CHAT_ID, żeby rozmawiać z botem")
+        return
+    bot = telegram_bot.TelegramBot(settings, _analyst())
+    if once:
+        n = bot.poll(wait=0)
+        log.info("Obsłużono komend: %d", n)
+    else:
+        bot.run_forever()
+
+
 def cmd_backtest(tickers: list[str] | None, period: str) -> None:
     universe = {t: market_of(t) for t in tickers} if tickers else build_universe(settings.markets, settings.extra_tickers)
     benches = {m: BENCHMARKS[m] for m in set(universe.values()) if m in BENCHMARKS}
@@ -125,8 +139,8 @@ def cmd_backtest(tickers: list[str] | None, period: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["scan", "run", "news", "backtest"])
-    p.add_argument("--once", action="store_true", help="news: tylko jeden cykl")
+    p.add_argument("command", choices=["scan", "run", "news", "bot", "backtest"])
+    p.add_argument("--once", action="store_true", help="news/bot: tylko jeden cykl")
     p.add_argument("--tickers", help="lista tickerów po przecinku (backtest)")
     p.add_argument("--period", default="5y", help="okres backtestu, np. 3y, 5y, 10y")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -142,6 +156,8 @@ def main(argv: list[str] | None = None) -> int:
         cmd_run()
     elif args.command == "news":
         cmd_news(args.once)
+    elif args.command == "bot":
+        cmd_bot(args.once)
     else:
         cmd_backtest(args.tickers.split(",") if args.tickers else None, args.period)
     return 0
