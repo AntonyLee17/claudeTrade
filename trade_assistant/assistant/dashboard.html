@@ -78,6 +78,20 @@
   form button:disabled { opacity: .5; cursor: default; }
   .muted { color: var(--muted); }
   .sent { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+  .chartbox { margin-top: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; color: var(--text); }
+  .chart-head { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--muted); margin-bottom: 6px; flex-wrap: wrap; }
+  .chart-head .rng { display: flex; gap: 4px; margin-left: auto; }
+  .chart-head .rng button { background: var(--panel2); color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
+  .chart-head .rng button.on { color: var(--text); border-color: var(--accent); }
+  .lg { display: inline-flex; align-items: center; gap: 5px; }
+  .lg i { display: inline-block; width: 14px; height: 2px; border-radius: 1px; }
+  .lg i.dash { height: 0; border-top: 2px dashed; width: 14px; }
+  .chart { position: relative; }
+  .chart svg { display: block; width: 100%; }
+  .chart .tip { position: absolute; pointer-events: none; background: #0f1115ee; border: 1px solid var(--line); border-radius: 8px;
+                padding: 6px 9px; font-size: 12px; white-space: nowrap; display: none; font-variant-numeric: tabular-nums; z-index: 3; }
+  .chart .tip b { color: var(--text); }
+  .chart .msg { color: var(--muted); padding: 30px 0; text-align: center; }
   footer { color: var(--muted); font-size: 12px; padding: 0 20px 18px; }
 </style>
 </head>
@@ -91,7 +105,7 @@
 <main>
   <div>
     <section>
-      <h2>Sygnały z ostatniego skanu <small id="scanInfo"></small></h2>
+      <h2>Sygnały z ostatniego skanu <small id="scanInfo"></small><small style="margin-left:auto">kliknij spółkę → wykres</small></h2>
       <div class="sent" id="sentiment"></div>
       <div id="signals"></div>
     </section>
@@ -199,13 +213,29 @@ function renderSignals(s) {
       el("td", {class: "num"}, fmt(x.live), " ", el("span", {class: cls(x.change_pct), style: "font-size:12px"}, pct(x.change_pct))),
       el("td", {class: "num"}, fmt(x.stop_loss)), el("td", {class: "num"}, fmt(x.take_profit)),
       el("td", {}, bar(x.progress)), el("td", {class: "num"}, fmt(x.position_size)));
-    const d = el("tr", {class: "detail", style: "display:none"},
-      el("td", {colspan: "9"}, (x.reasons || []).join(" · "), x.news_summary ? el("div", {}, "📰 " + x.news_summary) : null,
-        el("div", {}, `Ryzyko ~${fmt(x.risk_amount, 0)} PLN · RSI ${Math.round(x.rsi)}`)));
-    r.onclick = () => d.style.display = d.style.display === "none" ? "" : "none";
+    const cell = el("td", {colspan: "9"}, (x.reasons || []).join(" · "), x.news_summary ? el("div", {}, "📰 " + x.news_summary) : null,
+        el("div", {}, `Ryzyko ~${fmt(x.risk_amount, 0)} PLN · RSI ${Math.round(x.rsi)}`));
+    const d = el("tr", {class: "detail", style: "display:none"}, cell);
+    expandable(r, d, cell, "s:" + x.ticker, x.ticker, {entry: x.price, sl: x.stop_loss, tp: x.take_profit});
     t.append(r, d);
   }
   box.append(t);
+}
+
+// rozwinięte wiersze zostają rozwinięte po odświeżeniu panelu (co 30 s); wykres trzymany w pamięci
+const opened = new Map();
+function expandable(row, detail, cell, key, ticker, levels) {
+  const show = () => {
+    detail.style.display = "";
+    let ch = opened.get(key);
+    if (!ch) { ch = chartBox(ticker, levels); opened.set(key, ch); }
+    cell.append(ch);
+  };
+  if (opened.has(key)) show();
+  row.onclick = () => {
+    if (detail.style.display === "none") show();
+    else { detail.style.display = "none"; opened.delete(key); }
+  };
 }
 
 function renderPositions(s) {
@@ -214,14 +244,18 @@ function renderPositions(s) {
   const t = el("table");
   t.append(el("tr", {}, ...["Spółka", "", "Status", "Wejście", "Teraz", "SL", "TP", "Wynik", "Postęp"].map((h, i) => el("th", {class: i > 2 && i < 8 ? "num" : ""}, h))));
   for (const x of s.positions) {
-    t.append(el("tr", {},
+    const r = el("tr", {class: "row"},
       el("td", {class: "tk"}, x.ticker), el("td", {}, el("span", {class: "badge " + x.direction}, x.direction)),
       el("td", {class: "muted"}, x.status === "OCZEKUJE" ? "czeka na otwarcie" : `otwarta · ${x.sessions} ses.`),
       el("td", {class: "num"}, fmt(x.entry)),
       el("td", {class: "num"}, fmt(x.live), " ", el("span", {class: cls(x.change_pct), style: "font-size:12px"}, pct(x.change_pct))),
       el("td", {class: "num"}, fmt(x.stop_loss)), el("td", {class: "num"}, fmt(x.take_profit)),
       el("td", {class: "num " + cls(x.r_now)}, x.r_now === null ? "–" : (x.r_now > 0 ? "+" : "") + fmt(x.r_now) + " R"),
-      el("td", {}, bar(x.progress))));
+      el("td", {}, bar(x.progress)));
+    const cell = el("td", {colspan: "9"}, `Sygnał z ${x.signal_date}`);
+    const d = el("tr", {class: "detail", style: "display:none"}, cell);
+    expandable(r, d, cell, "p:" + x.ticker, x.ticker, {entry: x.entry, sl: x.stop_loss, tp: x.take_profit});
+    t.append(r, d);
   }
   box.append(t);
 }
@@ -267,6 +301,124 @@ function renderNews(s) {
       el("div", {class: "txt"}, n.summary || n.title),
       el("div", {class: "src"}, srcs.join(", ") + (n.summary ? " — " + n.title : ""))));
   }
+}
+
+
+// ------------------------------------------------------------------ wykres świecowy
+const C = {up: "#22c55e", down: "#ef4444", ema50: "#338ced", ema200: "#d28e05", grid: "#2a2f3a", axis: "#8b93a3", entry: "#c9ced8"};
+const SVGNS = "http://www.w3.org/2000/svg";
+function sv(tag, attrs = {}) { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; }
+function niceTicks(lo, hi, n = 5) {
+  const span = hi - lo, step0 = span / n, mag = Math.pow(10, Math.floor(Math.log10(step0)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= step0) || mag * 10;
+  const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) out.push(v); return out;
+}
+function volFmt(v) { return v >= 1e9 ? fmt(v / 1e9, 1) + " mld" : v >= 1e6 ? fmt(v / 1e6, 1) + " mln" : v >= 1e3 ? fmt(v / 1e3, 0) + " tys." : fmt(v, 0); }
+
+function chartBox(ticker, levels) {
+  const box = el("div", {class: "chartbox"});
+  const rngWrap = el("span", {class: "rng"});
+  const legend = el("span", {}, el("span", {class: "lg"}, el("i", {style: "background:" + C.ema50}), "EMA 50"), "  ",
+                    el("span", {class: "lg"}, el("i", {style: "background:" + C.ema200}), "EMA 200"));
+  if (levels) legend.append("  ", el("span", {class: "lg"}, el("i", {class: "dash", style: "border-color:" + C.entry}), "wejście"), "  ",
+                            el("span", {class: "lg"}, el("i", {class: "dash", style: "border-color:" + C.down}), "SL"), "  ",
+                            el("span", {class: "lg"}, el("i", {class: "dash", style: "border-color:" + C.up}), "TP"));
+  const area = el("div", {class: "chart"}, el("div", {class: "msg"}, "⏳ Ładuję wykres…"));
+  box.append(el("div", {class: "chart-head"}, el("b", {style: "color:var(--text)"}, ticker + " · świece dzienne"), legend, rngWrap), area);
+  let current = "6m";
+  for (const [k, label] of [["3m", "3M"], ["6m", "6M"], ["1y", "1R"], ["2y", "2L"]]) {
+    const b = el("button", {class: k === current ? "on" : ""}, label);
+    b.onclick = ev => { ev.stopPropagation(); rngWrap.querySelectorAll("button").forEach(x => x.classList.remove("on")); b.classList.add("on"); load(k); };
+    rngWrap.append(b);
+  }
+  async function load(rng) {
+    try {
+      const r = await fetch(`/api/chart?t=${encodeURIComponent(ticker)}&range=${rng}`, {headers: H});
+      const d = await r.json();
+      if (d.error || !d.rows || !d.rows.length) { area.replaceChildren(el("div", {class: "msg"}, d.error || "Brak danych.")); return; }
+      drawChart(area, d.rows, levels);
+    } catch (e) { area.replaceChildren(el("div", {class: "msg"}, "⚠️ Nie udało się pobrać wykresu.")); }
+  }
+  load(current);
+  box.onclick = ev => ev.stopPropagation();
+  return box;
+}
+
+function drawChart(area, rows, levels) {
+  const W = Math.max(480, area.clientWidth || 800), PH = 260, VH = 56, GAP = 14, R = 64, L = 6, T = 8, B = 22;
+  const H_ = T + PH + GAP + VH + B;
+  let lo = Infinity, hi = -Infinity, vmax = 0;
+  for (const r of rows) { lo = Math.min(lo, r[3]); hi = Math.max(hi, r[2]); vmax = Math.max(vmax, r[5]); }
+  if (levels) for (const v of [levels.sl, levels.tp, levels.entry]) if (v) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  const pad = (hi - lo) * 0.05 || 1; lo -= pad; hi += pad;
+  const n = rows.length, bw = (W - L - R) / n, cw = Math.max(1, Math.min(10, bw - 2));
+  const x = i => L + bw * i + bw / 2, y = v => T + (hi - v) / (hi - lo) * PH;
+  const vy0 = T + PH + GAP + VH, vy = v => vy0 - (vmax ? v / vmax * VH : 0);
+  const svg = sv("svg", {viewBox: `0 0 ${W} ${H_}`, height: H_, role: "img", "aria-label": "Wykres świecowy"});
+  // siatka + oś cen (po prawej)
+  const lvl = levels ? [levels.entry, levels.sl, levels.tp].filter(Boolean) : [];
+  for (const t of niceTicks(lo, hi)) {
+    svg.append(sv("line", {x1: L, x2: W - R, y1: y(t), y2: y(t), stroke: C.grid, "stroke-width": 1}));
+    if (lvl.some(v => Math.abs(y(v) - y(t)) < 14)) continue;  // etykieta poziomu SL/TP ma pierwszeństwo
+    const lbl = sv("text", {x: W - R + 6, y: y(t) + 4, fill: C.axis, "font-size": 11}); lbl.textContent = fmt(t, t < 20 ? 2 : t < 1000 ? 1 : 0); svg.append(lbl);
+  }
+  // daty (ok. 6 etykiet)
+  const every = Math.max(1, Math.round(n / 6));
+  for (let i = 0; i < n; i += every) {
+    const lbl = sv("text", {x: i === 0 ? L : x(i), y: H_ - 6, fill: C.axis, "font-size": 11, "text-anchor": i === 0 ? "start" : "middle"});
+    lbl.textContent = rows[i][0].slice(5).split("-").reverse().join(".") + (i === 0 ? "." + rows[i][0].slice(2, 4) : ""); svg.append(lbl);
+  }
+  // wolumen
+  for (let i = 0; i < n; i++) {
+    const r = rows[i], up = r[4] >= r[1];
+    svg.append(sv("rect", {x: x(i) - cw / 2, y: vy(r[5]), width: cw, height: Math.max(0, vy0 - vy(r[5])), fill: up ? C.up : C.down, opacity: .35}));
+  }
+  const vl = sv("text", {x: W - R + 6, y: T + PH + GAP + 10, fill: C.axis, "font-size": 11}); vl.textContent = "wolumen"; svg.append(vl);
+  // świece
+  for (let i = 0; i < n; i++) {
+    const [, o, h, l, c] = rows[i], col = c >= o ? C.up : C.down;
+    svg.append(sv("line", {x1: x(i), x2: x(i), y1: y(h), y2: y(l), stroke: col, "stroke-width": 1}));
+    const top = y(Math.max(o, c)), hgt = Math.max(1, Math.abs(y(o) - y(c)));
+    svg.append(sv("rect", {x: x(i) - cw / 2, y: top, width: cw, height: hgt, fill: col, rx: Math.min(1.5, cw / 4)}));
+  }
+  // EMA
+  for (const [idx, col] of [[6, C.ema50], [7, C.ema200]]) {
+    let d = ""; rows.forEach((r, i) => { if (r[idx] !== null) d += (d ? "L" : "M") + x(i).toFixed(1) + " " + y(r[idx]).toFixed(1); });
+    if (d) svg.append(sv("path", {d, fill: "none", stroke: col, "stroke-width": 2, "stroke-linejoin": "round"}));
+  }
+  // poziomy SL / TP / wejście z etykietą po prawej
+  if (levels) {
+    for (const [v, col, name] of [[levels.entry, C.entry, "wejście"], [levels.sl, C.down, "SL"], [levels.tp, C.up, "TP"]]) {
+      if (!v) continue;
+      svg.append(sv("line", {x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: col, "stroke-width": 1.5, "stroke-dasharray": "5 4"}));
+      svg.append(sv("rect", {x: W - R + 2, y: y(v) - 9, width: R - 4, height: 18, rx: 4, fill: "#0f1115", stroke: col}));
+      const t = sv("text", {x: W - R + 6, y: y(v) + 4, fill: "#e6e8ec", "font-size": 11}); t.textContent = name === "wejście" ? fmt(v) : name + " " + fmt(v); svg.append(t);
+    }
+  }
+  // ostatnia cena
+  const last = rows[n - 1][4];
+  svg.append(sv("circle", {cx: x(n - 1), cy: y(last), r: 3, fill: "#e6e8ec"}));
+  // celownik + dymek
+  const cross = sv("line", {y1: T, y2: vy0, stroke: C.axis, "stroke-width": 1, "stroke-dasharray": "3 3", opacity: 0});
+  const hcross = sv("line", {x1: L, x2: W - R, stroke: C.axis, "stroke-width": 1, "stroke-dasharray": "3 3", opacity: 0});
+  svg.append(cross, hcross);
+  const hit = sv("rect", {x: L, y: T, width: W - L - R, height: vy0 - T, fill: "transparent"}); svg.append(hit);
+  const tip = el("div", {class: "tip"});
+  hit.addEventListener("mousemove", ev => {
+    const rect = svg.getBoundingClientRect(), sx = (ev.clientX - rect.left) * W / rect.width;
+    const i = Math.max(0, Math.min(n - 1, Math.floor((sx - L) / bw))), r = rows[i];
+    cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("opacity", 1);
+    hcross.setAttribute("y1", y(r[4])); hcross.setAttribute("y2", y(r[4])); hcross.setAttribute("opacity", 1);
+    const prev = i > 0 ? rows[i - 1][4] : r[1], ch = (r[4] / prev - 1) * 100;
+    tip.replaceChildren(el("div", {}, el("b", {}, r[0].split("-").reverse().join(".")), " ", el("span", {class: cls(ch)}, pct(ch))),
+      el("div", {}, `O ${fmt(r[1])}  H ${fmt(r[2])}  L ${fmt(r[3])}  C `, el("b", {}, fmt(r[4]))),
+      el("div", {class: "muted"}, `EMA50 ${fmt(r[6])} · EMA200 ${fmt(r[7])} · wol. ${volFmt(r[5])}`));
+    tip.style.display = "block";
+    const px = (x(i) / W) * rect.width, left = px > rect.width * 0.6 ? px - tip.offsetWidth - 14 : px + 14;
+    tip.style.left = left + "px"; tip.style.top = "8px";
+  });
+  hit.addEventListener("mouseleave", () => { tip.style.display = "none"; cross.setAttribute("opacity", 0); hcross.setAttribute("opacity", 0); });
+  area.replaceChildren(svg, tip);
 }
 
 async function refresh() {

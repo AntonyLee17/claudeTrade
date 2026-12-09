@@ -83,11 +83,17 @@ def _progress(direction: str, entry: float, sl: float, tp: float, price: float |
     return round(max(-1.5, move / span) * 100, 0) if span else None
 
 
+CHART_RANGES = {"3m": 63, "6m": 126, "1y": 252, "2y": 504}
+CHART_CACHE_SEC = 5 * 60
+
+
 class App:
     def __init__(self, cfg: Settings, analyst=None):
         self.cfg = cfg
         self.analyst = analyst
         self.prices = Prices()
+        self._charts: dict[str, tuple[float, dict]] = {}
+        self._charts_lock = threading.Lock()
         self._chat = None
         self._chat_lock = threading.Lock()
 
@@ -164,6 +170,34 @@ class App:
             "news": feed,
         }
 
+    def chart(self, ticker: str, rng: str = "6m") -> dict:
+        """Świece dzienne + EMA50/EMA200 dla wykresu (EMA liczone z 3 lat, żeby były dokładne)."""
+        from . import telegram_bot as tb
+        from .indicators import ema
+
+        t = tb.normalize_ticker(ticker)
+        bars = CHART_RANGES.get(rng, 126)
+        with self._charts_lock:
+            hit = self._charts.get(t)
+        if hit and time.time() - hit[0] < CHART_CACHE_SEC:
+            full = hit[1]
+        else:
+            frames = data.download([t], "3y", "1d", fallback=self.cfg.data_fallback)
+            df = frames.get(t)
+            if df is None or df.empty:
+                return {"ticker": t, "error": "Brak notowań dla tej spółki."}
+            df = df.dropna(subset=["Open", "High", "Low", "Close"])
+            e50, e200 = ema(df["Close"], 50), ema(df["Close"], 200)
+            full = {"ticker": t, "rows": [
+                [ts.strftime("%Y-%m-%d"), round(float(r.Open), 4), round(float(r.High), 4), round(float(r.Low), 4),
+                 round(float(r.Close), 4), float(r.Volume) if r.Volume == r.Volume else 0.0,
+                 round(float(a), 4) if i >= 50 else None, round(float(b), 4) if i >= 200 else None]
+                for i, (ts, r, a, b) in enumerate(zip(df.index, df.itertuples(), e50, e200))]}
+            with self._charts_lock:
+                self._charts[t] = (time.time(), full)
+        return {"ticker": t, "range": rng, "columns": ["date", "open", "high", "low", "close", "volume", "ema50", "ema200"],
+                "rows": full["rows"][-bars:]}
+
     def analyze(self, ticker: str) -> str:
         from . import telegram_bot as tb
 
@@ -234,6 +268,16 @@ def make_handler(app: App):
                 except Exception as exc:  # noqa: BLE001
                     log.exception("Panel: analiza %s", t)
                     return self._json({"text": f"⚠️ Błąd analizy: {exc}"})
+            if url.path == "/api/chart":
+                q = urllib.parse.parse_qs(url.query)
+                t = q.get("t", [""])[0].strip()
+                if not t:
+                    return self._json({"error": "podaj spółkę"}, 400)
+                try:
+                    return self._json(app.chart(t, q.get("range", ["6m"])[0]))
+                except Exception as exc:  # noqa: BLE001
+                    log.exception("Panel: wykres %s", t)
+                    return self._json({"ticker": t, "error": f"Błąd: {exc}"})
             return self._json({"error": "not found"}, 404)
 
         def do_POST(self):  # noqa: N802
