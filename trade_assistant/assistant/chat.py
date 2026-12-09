@@ -13,7 +13,7 @@ import logging
 import time
 from typing import Callable
 
-from . import journal, news, sentiment
+from . import journal, news, sentiment, verify
 from .config import Settings
 
 log = logging.getLogger(__name__)
@@ -39,6 +39,9 @@ Zasady:
 • Mów wprost, co przemawia za i przeciw. Jeśli brak sygnału - powiedz to, nie naciągaj.
 • Skan całego rynku trwa 1-3 minuty - używaj go tylko, gdy użytkownik pyta o okazje na rynku
   ("co kupić", "co ciekawego na GPW"), nie przy pytaniu o jedną spółkę.
+• Weryfikuj informacje: opieraj wnioski na newsach potwierdzonych w kilku źródłach albo z agencji
+  (Reuters, Bloomberg, PAP, ESPI/EBI). Pojedyncze doniesienia nazywaj niepotwierdzonymi, a wpisy z Reddita
+  - nastrojami/plotkami, nie faktami. Nie zmieniaj oceny sygnału na podstawie niepotwierdzonego newsa.
 • Na końcu odpowiedzi z konkretną rekomendacją dodaj krótko: "To nie jest porada inwestycyjna."
 """
 
@@ -120,12 +123,15 @@ class ChatAgent:
             progress(f"⏳ Skanuję {tb.MARKETS[m]}... to potrwa 1-3 minuty.")
             return tb.scan_market(m, cfg, self.analyst)
         if name == "sytuacja_na_swiecie":
-            heads = news.global_news(cfg.news_max_age_hours)
+            heads = news.global_news(cfg.markets)
             if not heads:
                 return "Brak świeżych nagłówków."
-            sent = sentiment.analyze(self.analyst, heads)
-            lines = [f"Klimat rynkowy {sent.score:+.0f} (ważność {sent.importance:.0f}): {sent.summary}", ""]
-            lines += [f"• {h.title} ({h.source}, {h.age_hours():.0f}h)" for h in heads[:25]]
+            trusted = verify.trusted_headlines(heads)
+            sent = sentiment.analyze(self.analyst, trusted)
+            lines = [f"Klimat rynkowy z potwierdzonych newsów {sent.score:+.0f} (ważność {sent.importance:.0f}): {sent.summary}",
+                     "Nagłówki ([P] = potwierdzone w 2+ źródłach lub agencja, [1] = jedno źródło, niepotwierdzone):"]
+            tids = {id(h) for h in trusted}
+            lines += [f"{'[P]' if id(h) in tids else '[1]'} {h.title} ({h.source}, {h.age_hours():.0f}h)" for h in heads[:25]]
             return "\n".join(lines)
         if name == "wyniki_sygnalow":
             from pathlib import Path

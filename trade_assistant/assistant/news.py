@@ -51,9 +51,25 @@ def _parse_rss(url: str, source: str) -> list[Headline]:
         ts = e.get("published_parsed") or e.get("updated_parsed")
         published = calendar.timegm(ts) if ts else time.time()
         title = (e.get("title") or "").strip()
-        if title:
-            out.append(Headline(title, source, published))
+        if not title:
+            continue
+        src = source
+        if source == "Google News":  # Google podaje prawdziwego wydawcę: "Tytuł - Reuters"
+            publisher = ((e.get("source") or {}).get("title") or "").strip()
+            title, publisher = split_publisher(title, publisher)
+            src = publisher or source
+        out.append(Headline(title, src, published))
     return out
+
+
+def split_publisher(title: str, publisher: str = "") -> tuple[str, str]:
+    """'Fed holds rates - Reuters' -> ('Fed holds rates', 'Reuters')."""
+    if publisher and title.endswith(f" - {publisher}"):
+        return title[: -len(publisher) - 3].strip(), publisher
+    head, sep, tail = title.rpartition(" - ")
+    if sep and head and 0 < len(tail) <= 40:
+        return head.strip(), publisher or tail.strip()
+    return title, publisher
 
 
 def _google_news(query: str, lang: str = "en") -> list[Headline]:
@@ -92,7 +108,7 @@ def _reddit(ticker: str) -> list[Headline]:
 def _dedupe(items: list[Headline], max_age_hours: float, limit: int) -> list[Headline]:
     seen, out = set(), []
     for h in sorted(items, key=lambda h: h.published, reverse=True):
-        key = h.title.lower()[:80]
+        key = (h.title.lower()[:80], h.source.lower())  # ten sam tytuł u różnych wydawców = potwierdzenie
         if key in seen or h.age_hours() > max_age_hours:
             continue
         seen.add(key)

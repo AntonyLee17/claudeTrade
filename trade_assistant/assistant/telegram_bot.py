@@ -24,7 +24,7 @@ import numpy as np
 import requests
 
 from . import chat as chat_mod
-from . import data, journal, news, notifier, risk, scanner, sentiment
+from . import data, journal, news, notifier, risk, scanner, sentiment, verify
 from .config import Settings
 from .signals import direction_from_score, explain, score_frame
 from .universe import BENCHMARKS, DE, PL, US, market_of
@@ -172,11 +172,17 @@ def analyze_ticker(ticker: str, cfg: Settings, analyst, frames: dict | None = No
 
     if cfg.use_news:
         heads = news.ticker_news(ticker, market, cfg.news_max_age_hours, cfg.use_reddit)
-        if heads:
-            sent = sentiment.analyze(analyst, heads, ticker=ticker, direction=leaning)
-            lines.append(f"📰 Newsy ({sent.score:+.0f}, ważność {sent.importance:.0f}): {sent.summary}")
+        trusted = verify.trusted_headlines(heads)
+        skipped = len(heads) - len(trusted)
+        if trusted:
+            sent = sentiment.analyze(analyst, trusted, ticker=ticker, direction=leaning)
+            lines.append(f"📰 Newsy potwierdzone ({len(trusted)}; wydźwięk {sent.score:+.0f}, ważność {sent.importance:.0f}): {sent.summary}")
+        elif heads:
+            lines.append("📰 Brak potwierdzonych newsów (żaden nie występuje w 2+ źródłach ani w agencji).")
         else:
             lines.append("📰 Brak świeżych newsów.")
+        if skipped:
+            lines.append(f"🔎 Pominięte jako niepotwierdzone / Reddit: {skipped} - nie wpływają na ocenę.")
     return "\n".join(lines)
 
 
@@ -184,9 +190,18 @@ def news_for_ticker(ticker: str, cfg: Settings, analyst) -> str:
     heads = news.ticker_news(ticker, market_of(ticker), cfg.news_max_age_hours, cfg.use_reddit)
     if not heads:
         return f"📰 {ticker}: brak świeżych newsów z ostatnich {cfg.news_max_age_hours} h."
-    sent = sentiment.analyze(analyst, heads, ticker=ticker, direction="LONG")
-    lines = [f"📰 {ticker}: wydźwięk {sent.score:+.0f}, ważność {sent.importance:.0f}/100", sent.summary, ""]
-    lines += [f"• {h.title} ({h.source}, {h.age_hours():.0f}h)" for h in heads[:8]]
+    trusted = verify.trusted_headlines(heads)
+    lines = []
+    if trusted:
+        sent = sentiment.analyze(analyst, trusted, ticker=ticker, direction="LONG")
+        lines += [f"📰 {ticker}: wydźwięk potwierdzonych newsów {sent.score:+.0f}, ważność {sent.importance:.0f}/100", sent.summary]
+    else:
+        lines.append(f"📰 {ticker}: brak potwierdzonych newsów - poniżej tylko pojedyncze doniesienia / Reddit.")
+    lines += ["", "✅ potwierdzone/agencja  ⚠️ 1 źródło  🚫 Reddit/plotka"]
+    trusted_ids = {id(h) for h in trusted}
+    for h in heads[:10]:
+        icon = "✅" if id(h) in trusted_ids else "🚫" if verify.tier(h.source) == verify.SOCIAL else "⚠️"
+        lines.append(f"{icon} {h.title} ({h.source}, {h.age_hours():.0f}h)")
     return "\n".join(lines)
 
 

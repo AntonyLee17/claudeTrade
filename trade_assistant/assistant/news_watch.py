@@ -8,6 +8,11 @@
 Każdy nagłówek jest oceniany (Claude albo słownik): ważność 0-100, wpływ na kurs -100..+100
 i których spółek dotyczy. Alert idzie tylko wtedy, gdy ważność >= NEWS_ALERT_MIN.
 Nagłówki już widziane są zapamiętywane w output/news_seen.json, więc nic nie przychodzi dwa razy.
+
+Weryfikacja (verify.py): ważny news idzie od razu, jeśli podają go 2+ niezależni wydawcy albo agencja /
+komunikat spółki (Reuters, Bloomberg, PAP, ESPI...). Pojedyncze doniesienie czeka do NEWS_CONFIRM_WAIT_MIN
+minut na potwierdzenie (output/news_pending.json); potem idzie z ostrzeżeniem "niepotwierdzone".
+Same wpisy z Reddita nie dają alertu, chyba że są bardzo głośne (ważność 85+) - wtedy jako PLOTKA.
 """
 from __future__ import annotations
 
@@ -16,13 +21,13 @@ import json
 import logging
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import pandas as pd
 import requests
 
-from . import news
+from . import news, verify
 from .news import UA, Headline
 
 log = logging.getLogger(__name__)
@@ -63,6 +68,12 @@ class NewsItem:
     importance: float = 0.0
     impact: float = 0.0  # -100 negatywny .. +100 pozytywny dla wymienionych spółek / rynku
     summary: str = ""
+    sources: list[str] = field(default_factory=list)  # wydawcy podający tę samą informację
+    status: str = ""  # confirmed | agency | single | rumor (verify.status)
+    first_seen: float = 0.0
+
+
+RUMOR_ALERT_MIN = 85  # plotka z Reddita bez potwierdzenia - alert tylko, gdy jest naprawdę głośna
 
 
 def _hash(title: str) -> str:
@@ -238,13 +249,138 @@ def format_alert(items: list[NewsItem], signals: dict[str, str]) -> str:
         lines.append(f"   {it.summary or it.title}")
         if it.summary:
             lines.append(f"   ↳ {it.source}: {it.title}")
+        if it.status:
+            lines.append(f"   {verify.label(it.status, it.sources or [it.source])}")
+        trusted = it.status in ("confirmed", "agency", "")
         for t in it.tickers:
             if t in signals:
                 d = signals[t]
                 agrees = (d == "LONG") == (it.impact > 0)
                 lines.append(f"   ⚠️ Masz sygnał {d} na {t} - news {'go wspiera' if agrees else 'jest PRZECIWNY'}")
+                if not trusted:
+                    lines.append("   ↳ news niepotwierdzony - nie zmieniaj pozycji tylko na jego podstawie")
         lines.append("")
     return "\n".join(lines).strip()
+
+
+# ------------------------------------------------------------------ weryfikacja źródeł
+CONFIRM_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "matches": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "same_event": {"type": "array", "items": {"type": "integer"},
+                                   "description": "numery nagłówków z puli, które opisują TO SAMO wydarzenie"},
+                },
+                "required": ["id", "same_event"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["matches"],
+    "additionalProperties": False,
+}
+
+
+def claude_corroborate(analyst, items: list[NewsItem], pool: list[Headline]) -> dict[str, list[str]]:
+    """Claude szuka w puli nagłówków tego samego wydarzenia także w innych językach (np. Bankier vs Reuters).
+    Zwraca {id newsa: [wydawcy]}. Pusty słownik, gdy Claude niedostępny."""
+    pool = [h for h in pool if verify.tier(h.source) > verify.SOCIAL][:150]
+    if analyst is None or getattr(analyst, "disabled", True) or not items or not pool:
+        return {}
+    a = analyst._anthropic
+    news_lines = "\n".join(f"{it.id} | {it.source} | {it.title}" for it in items)
+    pool_lines = "\n".join(f"{i} | {h.source} | {h.title}" for i, h in enumerate(pool))
+    try:
+        resp = analyst.client.beta.messages.create(
+            model=analyst.model,
+            max_tokens=4000,
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            system="Sprawdzasz, czy newsy są potwierdzone przez inne media. Dla każdego newsa wskaż numery nagłówków "
+                   "z puli, które opisują DOKŁADNIE to samo wydarzenie (w dowolnym języku). Podobny temat to za mało. "
+                   "Jeśli żaden - pusta lista.",
+            output_config={"effort": "low", "format": {"type": "json_schema", "schema": CONFIRM_SCHEMA}},
+            messages=[{"role": "user", "content": f"Newsy do sprawdzenia (id | źródło | tytuł):\n{news_lines}\n\n"
+                                                  f"Pula nagłówków (nr | źródło | tytuł):\n{pool_lines}"}],
+        )
+        text = next((b.text for b in resp.content if b.type == "text"), "")
+        matches = json.loads(text)["matches"]
+    except a.AuthenticationError:
+        analyst.disabled = True
+        return {}
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Weryfikacja newsów przez Claude nie wyszła: %s", exc)
+        return {}
+    out: dict[str, list[str]] = {}
+    for m in matches:
+        out[m["id"]] = [pool[i].source for i in m["same_event"] if isinstance(i, int) and 0 <= i < len(pool)]
+    return out
+
+
+def verify_items(items: list[NewsItem], pool: list[Headline], analyst=None) -> None:
+    """Ustawia it.sources i it.status: podobne nagłówki (bez Claude) + dopasowanie przez Claude'a."""
+    for it in items:
+        others = [h for h in pool if not (h.title == it.title and h.source == it.source)]
+        it.sources = verify.corroborating_sources(it.title, it.source, others)
+    unsure = [it for it in items if verify.status(it.source, it.sources) in ("single", "rumor")]
+    for item_id, srcs in claude_corroborate(analyst, unsure, pool).items():
+        for it in unsure:
+            if it.id == item_id:
+                it.sources = list(dict.fromkeys(it.sources + srcs))
+    for it in items:
+        it.status = verify.status(it.source, it.sources)
+
+
+class PendingStore:
+    """Ważne, ale jeszcze niepotwierdzone newsy (czekają na drugie źródło)
+    oraz wydarzenia już wysłane w ostatniej dobie (żeby to samo z innego serwisu nie przyszło drugi raz)."""
+
+    SENT_KEEP = 24 * 3600
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.items: list[NewsItem] = []
+        self.sent: list[tuple[str, float]] = []
+        if path.exists():
+            try:
+                raw = json.loads(path.read_text())
+                self.items = [NewsItem(**d) for d in raw.get("pending", [])]
+                self.sent = [(t, float(ts)) for t, ts in raw.get("sent", [])]
+            except (json.JSONDecodeError, TypeError, AttributeError, ValueError):
+                self.items, self.sent = [], []
+
+    def already_sent(self, title: str) -> bool:
+        return any(verify.similar(title, t) for t, _ in self.sent)
+
+    def mark_sent(self, items: list[NewsItem]) -> None:
+        now = time.time()
+        self.sent = [(t, ts) for t, ts in self.sent if now - ts < self.SENT_KEEP]
+        self.sent += [(it.title, now) for it in items]
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps({"pending": [asdict(i) for i in self.items], "sent": self.sent},
+                                        ensure_ascii=False))
+
+
+def merge_same_events(items: list[NewsItem]) -> list[NewsItem]:
+    """To samo wydarzenie z kilku serwisów -> jeden alert (najważniejsza wersja, źródła połączone)."""
+    out: list[NewsItem] = []
+    for it in sorted(items, key=lambda i: (verify.tier(i.source), i.importance), reverse=True):
+        twin = next((o for o in out if verify.similar(o.title, it.title)), None)
+        if twin is None:
+            out.append(it)
+            continue
+        twin.sources = list(dict.fromkeys(twin.sources + it.sources + [it.source]))
+        twin.status = verify.status(twin.source, twin.sources)
+        twin.importance = max(twin.importance, it.importance)
+        twin.tickers = list(dict.fromkeys(twin.tickers + it.tickers))
+    return out
 
 
 def active_signals(output_dir: str, journal_path: str = "") -> dict[str, str]:
@@ -300,6 +436,30 @@ def check_once(cfg, analyst, watchlist: list[str]) -> list[NewsItem]:
     if candidates:
         claude_rate(analyst, candidates)  # gdy Claude niedostępny, zostaje ocena słownikowa
     store.save()
-    fresh = candidates
-    important = [it for it in fresh if it.importance >= cfg.news_alert_min]
-    return sorted(important, key=lambda i: i.importance, reverse=True)
+    now = time.time()
+    important = [it for it in candidates if it.importance >= cfg.news_alert_min]
+    for it in important:
+        it.first_seen = now
+
+    # weryfikacja: nowe ważne + te, które czekają na potwierdzenie z poprzednich cykli
+    pending = PendingStore(Path(cfg.output_dir) / "news_pending.json")
+    to_check = [it for it in important + pending.items if not pending.already_sent(it.title)]
+    verify_items(to_check, heads, analyst)
+    to_check = merge_same_events(to_check)
+    wait = cfg.news_confirm_wait_min * 60
+    send, keep = [], []
+    for it in to_check:
+        if it.status in ("confirmed", "agency"):
+            send.append(it)
+        elif now - it.first_seen >= wait:
+            if it.status == "single" or it.importance >= RUMOR_ALERT_MIN:
+                send.append(it)  # czekał wystarczająco - idzie z ostrzeżeniem
+            else:
+                log.info("Odrzucono niepotwierdzoną plotkę: %s", it.title[:80])
+        else:
+            keep.append(it)
+            log.info("Czekam na potwierdzenie (%s): %s", it.status, it.title[:80])
+    pending.items = keep
+    pending.mark_sent(send)
+    pending.save()
+    return sorted(send, key=lambda i: i.importance, reverse=True)

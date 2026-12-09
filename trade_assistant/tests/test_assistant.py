@@ -112,11 +112,24 @@ def test_strong_negative_news_blocks_long(monkeypatch):
     frames = {"UPCO": with_breakout(make_df(0.004, seed=1), 1)}
     monkeypatch.setattr(scanner, "build_universe", lambda m, e: {"UPCO": "us"})
     monkeypatch.setattr(scanner.news, "global_news", lambda m: [])
-    monkeypatch.setattr(scanner.news, "ticker_news", lambda *a, **k: [Headline("x", "t", 0)])
     monkeypatch.setattr(scanner.sentiment, "analyze",
                         lambda a, h, **k: sentiment.Sentiment(-90, 90, "fraud probe", "claude") if h else sentiment.NEUTRAL)
-    res = scanner.scan(cfg(min_avg_turnover=0, use_news=True), frames=frames)
-    assert res.signals == []
+    # agencja (Reuters) -> news wiarygodny -> blokuje LONG
+    monkeypatch.setattr(scanner.news, "ticker_news", lambda *a, **k: [Headline("UPCO fraud probe", "Reuters", 0)])
+    assert scanner.scan(cfg(min_avg_turnover=0, use_news=True), frames=frames).signals == []
+
+
+def test_unconfirmed_news_does_not_block(monkeypatch):
+    frames = {"UPCO": with_breakout(make_df(0.004, seed=1), 1)}
+    monkeypatch.setattr(scanner, "build_universe", lambda m, e: {"UPCO": "us"})
+    monkeypatch.setattr(scanner.news, "global_news", lambda m: [])
+    monkeypatch.setattr(scanner.sentiment, "analyze",
+                        lambda a, h, **k: sentiment.Sentiment(-90, 90, "fraud probe", "claude") if h else sentiment.NEUTRAL)
+    # jedno nieznane źródło + Reddit = niepotwierdzone -> sygnał zostaje
+    monkeypatch.setattr(scanner.news, "ticker_news", lambda *a, **k: [
+        Headline("UPCO hit by massive fraud probe", "randomblog.xyz", 0),
+        Headline("[r/wallstreetbets] UPCO fraud probe incoming", "Reddit", 0)])
+    assert [s.ticker for s in scanner.scan(cfg(min_avg_turnover=0, use_news=True), frames=frames).signals] == ["UPCO"]
 
 
 def test_lexicon_sentiment():
