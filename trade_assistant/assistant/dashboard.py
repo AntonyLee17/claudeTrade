@@ -19,6 +19,8 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import pandas as pd
+
 from . import data, journal
 from .config import Settings
 
@@ -93,6 +95,7 @@ class App:
         self.analyst = analyst
         self.prices = Prices()
         self._charts: dict[str, tuple[float, dict]] = {}
+        self.regimes: dict[str, int] = {}
         self._charts_lock = threading.Lock()
         self._chat = None
         self._chat_lock = threading.Lock()
@@ -106,11 +109,15 @@ class App:
         return [t for _, t in INDICES] + tickers
 
     def price_loop(self) -> None:
+        n = 0
         while True:
             try:
                 self.prices.refresh(self.watched_tickers(), self.cfg.data_fallback)
+                if n % 12 == 0:  # co godzinę
+                    self.refresh_regimes()
             except Exception:  # noqa: BLE001
                 log.exception("Panel: odświeżanie cen")
+            n += 1
             time.sleep(PRICE_REFRESH_SEC)
 
     def state(self) -> dict:
@@ -125,6 +132,7 @@ class App:
                                                      "stop_loss", "take_profit", "position_size", "risk_amount",
                                                      "reasons", "news_summary", "rsi")},
                             "live": price, "change_pct": live.get("change_pct"),
+                            "regime": self.regimes.get(s["ticker"], s.get("regime", 0)),
                             "progress": _progress(s["direction"], s["price"], s["stop_loss"], s["take_profit"], price)})
         positions, closed, stats = [], [], {}
         if Path(cfg.journal_path).exists():
@@ -141,6 +149,7 @@ class App:
                                       "signal_date": e.signal_date, "entry": ref, "stop_loss": e.stop_loss,
                                       "take_profit": e.take_profit, "live": price, "sessions": e.sessions,
                                       "change_pct": live.get("change_pct"),
+                                      "regime": self.regimes.get(e.ticker),
                                       "r_now": round(s * (price - ref) / risk, 2) if price and risk else None,
                                       "progress": _progress(e.direction, ref, e.stop_loss, e.take_profit, price)})
             done = [e for e in j.entries if not e.is_open]
@@ -171,9 +180,9 @@ class App:
         }
 
     def chart(self, ticker: str, rng: str = "6m") -> dict:
-        """Świece dzienne + EMA50/EMA200 dla wykresu (EMA liczone z 3 lat, żeby były dokładne)."""
+        """Świece dzienne + EMA50/EMA200 + Ichimoku i reżim trendu (wskaźniki liczone z 3 lat)."""
         from . import telegram_bot as tb
-        from .indicators import ema
+        from .indicators import ICHI_SHIFT, add_indicators, regime_label
 
         t = tb.normalize_ticker(ticker)
         bars = CHART_RANGES.get(rng, 126)
@@ -186,17 +195,41 @@ class App:
             df = frames.get(t)
             if df is None or df.empty:
                 return {"ticker": t, "error": "Brak notowań dla tej spółki."}
-            df = df.dropna(subset=["Open", "High", "Low", "Close"])
-            e50, e200 = ema(df["Close"], 50), ema(df["Close"], 200)
-            full = {"ticker": t, "rows": [
-                [ts.strftime("%Y-%m-%d"), round(float(r.Open), 4), round(float(r.High), 4), round(float(r.Low), 4),
-                 round(float(r.Close), 4), float(r.Volume) if r.Volume == r.Volume else 0.0,
-                 round(float(a), 4) if i >= 50 else None, round(float(b), 4) if i >= 200 else None]
-                for i, (ts, r, a, b) in enumerate(zip(df.index, df.itertuples(), e50, e200))]}
+            d = add_indicators(df.dropna(subset=["Open", "High", "Low", "Close"]))
+            r4 = lambda v: None if v != v else round(float(v), 4)  # noqa: E731 - NaN -> None
+            rows = []
+            for i, (ts, r) in enumerate(d.iterrows()):
+                rows.append([ts.strftime("%Y-%m-%d"), r4(r.Open), r4(r.High), r4(r.Low), r4(r.Close),
+                             float(r.Volume) if r.Volume == r.Volume else 0.0,
+                             r4(r.ema50) if i >= 50 else None, r4(r.ema200) if i >= 200 else None,
+                             r4(r.tenkan), r4(r.kijun), r4(r.cloud_a), r4(r.cloud_b)])
+            # chmura 26 sesji do przodu (policzona z ostatnich 26 świec)
+            future_dates = pd.bdate_range(d.index[-1], periods=ICHI_SHIFT + 1)[1:]
+            tail = d.iloc[-ICHI_SHIFT:]
+            future = [[dt.strftime("%Y-%m-%d"), r4(a), r4(b)]
+                      for dt, a, b in zip(future_dates, tail["lead_a"], tail["lead_b"])]
+            reg = int(d["regime"].iloc[-1])
+            full = {"rows": rows, "future": future, "regime": reg, "regime_label": regime_label(reg)}
             with self._charts_lock:
                 self._charts[t] = (time.time(), full)
-        return {"ticker": t, "range": rng, "columns": ["date", "open", "high", "low", "close", "volume", "ema50", "ema200"],
-                "rows": full["rows"][-bars:]}
+            self.regimes[t] = reg
+        return {"ticker": t, "range": rng,
+                "columns": ["date", "open", "high", "low", "close", "volume", "ema50", "ema200",
+                            "tenkan", "kijun", "cloud_a", "cloud_b"],
+                "rows": full["rows"][-bars:], "future": full["future"],
+                "regime": full["regime"], "regime_label": full["regime_label"]}
+
+    def refresh_regimes(self) -> None:
+        """Reżim trendu dla spółek z sygnałów i pozycji (raz na godzinę, dane z 2 lat)."""
+        from .indicators import add_indicators
+
+        tickers = [t for t in self.watched_tickers() if t not in {x for _, x in INDICES}]
+        if not tickers:
+            return
+        frames = data.download(sorted(set(tickers)), "2y", "1d", fallback=self.cfg.data_fallback)
+        for t, df in frames.items():
+            if df is not None and len(df) >= 220:
+                self.regimes[t] = int(add_indicators(df)["regime"].iloc[-1])
 
     def analyze(self, ticker: str) -> str:
         from . import telegram_bot as tb

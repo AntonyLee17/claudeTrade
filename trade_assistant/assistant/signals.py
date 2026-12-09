@@ -10,6 +10,10 @@ złożoną z pięciu niezależnych elementów:
   siła wzgl. (max 15) - zachowanie spółki na tle indeksu (60 sesji)
 
 Brak trendu (ADX < 18) osłabia ocenę o 40%.
+
+Opcjonalnie (ICHIMOKU_SCORE=true): gdy spółka jest w trendzie (kolumna "regime", indicators.regime),
+Ichimoku dokłada do +-20 pkt: cena vs chmura, Tenkan vs Kijun, kolor chmury przed ceną, Chikou.
+W konsolidacji Ichimoku jest pomijane - tam daje najwięcej fałszywych sygnałów.
 Ta sama funkcja liczy sygnały w skanerze i w backteście, więc wyniki są porównywalne.
 """
 from __future__ import annotations
@@ -22,7 +26,21 @@ import pandas as pd
 from .indicators import add_indicators
 
 
-def score_frame(df: pd.DataFrame, bench_ret60: pd.Series | None = None) -> pd.DataFrame:
+def ichimoku_points(d: pd.DataFrame) -> pd.Series:
+    """+-20 pkt potwierdzenia z Ichimoku, tylko dla świec w trendzie (regime != 0)."""
+    c = d["Close"]
+    top = d[["cloud_a", "cloud_b"]].max(axis=1)
+    bot = d[["cloud_a", "cloud_b"]].min(axis=1)
+    pts = (
+        np.where(c > top, 5, np.where(c < bot, -5, 0))
+        + np.sign(d["tenkan"] - d["kijun"]).fillna(0) * 5
+        + np.sign(d["lead_a"] - d["lead_b"]).fillna(0) * 5
+        + np.sign(d["chikou_diff"]).fillna(0) * 5
+    )
+    return pd.Series(np.where(d["regime"] != 0, pts, 0), index=d.index)
+
+
+def score_frame(df: pd.DataFrame, bench_ret60: pd.Series | None = None, use_ichimoku: bool = False) -> pd.DataFrame:
     """Dodaje kolumny z oceną do ramki z danymi (wektorowo, dla całej historii)."""
     d = add_indicators(df)
     c = d["Close"]
@@ -57,7 +75,8 @@ def score_frame(df: pd.DataFrame, bench_ret60: pd.Series | None = None) -> pd.Da
         rel = d["ret60"].fillna(0)
     rel_strength = (rel / 0.10).clip(-1, 1) * 15
 
-    raw = trend + momentum + breakout + volume + rel_strength
+    ichi = ichimoku_points(d) if use_ichimoku else pd.Series(0.0, index=d.index)
+    raw = trend + momentum + breakout + volume + rel_strength + ichi
     raw = raw.where(d["adx"] >= 18, raw * 0.6)
 
     d["sc_trend"] = trend
@@ -65,18 +84,21 @@ def score_frame(df: pd.DataFrame, bench_ret60: pd.Series | None = None) -> pd.Da
     d["sc_breakout"] = breakout
     d["sc_volume"] = volume
     d["sc_rel"] = rel_strength.round(1)
+    d["sc_ichimoku"] = ichi
     d["score"] = raw.clip(-100, 100).round(1)
     # bez pełnej historii EMA200 ocena jest niewiarygodna
     d.loc[d.index[: min(200, len(d))], "score"] = np.nan
     return d
 
 
-def direction_from_score(score: float, close: float, ema200: float, threshold: float, allow_short: bool) -> str | None:
+def direction_from_score(score: float, close: float, ema200: float, threshold: float, allow_short: bool,
+                         regime: int | None = None) -> str | None:
+    """regime podany = filtr trendu: LONG tylko w trendzie wzrostowym, SHORT tylko w spadkowym."""
     if np.isnan(score):
         return None
-    if score >= threshold and close > ema200:
+    if score >= threshold and close > ema200 and (regime is None or regime > 0):
         return "LONG"
-    if allow_short and score <= -threshold and close < ema200:
+    if allow_short and score <= -threshold and close < ema200 and (regime is None or regime < 0):
         return "SHORT"
     return None
 
@@ -101,6 +123,7 @@ class Signal:
     news_score: float | None = None
     news_summary: str = ""
     headlines: list[str] = field(default_factory=list)
+    regime: int = 0  # 2 mocny wzrostowy .. -2 mocny spadkowy (indicators.regime)
 
     def to_dict(self) -> dict:
         return asdict(self)

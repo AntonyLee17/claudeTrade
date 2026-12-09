@@ -26,6 +26,7 @@ import requests
 from . import chat as chat_mod
 from . import data, journal, news, notifier, risk, scanner, sentiment, verify
 from .config import Settings
+from .indicators import regime_label
 from .signals import direction_from_score, explain, score_frame
 from .universe import BENCHMARKS, DE, PL, US, market_of
 
@@ -67,6 +68,7 @@ Skróty (działają też bez Claude):
 /rynek pl - przeskanuj cały rynek: us, us_full, pl, de
 /newsy TSLA - najnowsze newsy o spółce z oceną
 /wyniki - dziennik: ile zarobiły wysłane sygnały
+/porownanie 5y - test: czy filtr trendu i Ichimoku poprawiają wyniki
 /nowa - zacznij rozmowę od nowa
 /pomoc - ta lista
 
@@ -136,11 +138,13 @@ def analyze_ticker(ticker: str, cfg: Settings, analyst, frames: dict | None = No
         return f"❓ {ticker}: za krótka historia notowań ({len(df)} sesji, potrzeba ok. 220)."
 
     bret = frames[bench]["Close"].pct_change(60) if bench in frames else None
-    d = score_frame(df, bret)
+    d = score_frame(df, bret, cfg.ichimoku_score)
     last = d.iloc[-1]
     score = float(last["score"])
     cur = scanner.CURRENCY.get(market, "")
-    direction = direction_from_score(score, last["Close"], last["ema200"], cfg.signal_threshold, cfg.allow_short)
+    reg = int(last["regime"])
+    direction = direction_from_score(score, last["Close"], last["ema200"], cfg.signal_threshold, cfg.allow_short,
+                                     reg if cfg.trend_filter else None)
     leaning = direction or ("LONG" if score > 0 else "SHORT")
 
     if direction:
@@ -157,6 +161,7 @@ def analyze_ticker(ticker: str, cfg: Settings, analyst, frames: dict | None = No
         f"Składowe: trend {last['sc_trend']:+.0f}, momentum {last['sc_momentum']:+.0f}, wybicie {last['sc_breakout']:+.0f}, "
         f"wolumen {last['sc_volume']:+.0f}, siła wzgl. {last['sc_rel']:+.0f}",
         f"Zmiana: 20 sesji {last['ret20'] * 100:+.1f}%, 60 sesji {last['ret60'] * 100:+.1f}%",
+        f"Reżim: {regime_label(reg)}" + (ichimoku_note(last) if reg else ""),
     ]
     reasons = explain(last, leaning)
     if reasons:
@@ -186,6 +191,15 @@ def analyze_ticker(ticker: str, cfg: Settings, analyst, frames: dict | None = No
     return "\n".join(lines)
 
 
+def ichimoku_note(last) -> str:
+    """Krótki opis Ichimoku dla spółki w trendzie."""
+    top, bot = max(last["cloud_a"], last["cloud_b"]), min(last["cloud_a"], last["cloud_b"])
+    where = "nad chmurą" if last["Close"] > top else "pod chmurą" if last["Close"] < bot else "w chmurze"
+    tk = "Tenkan > Kijun" if last["tenkan"] > last["kijun"] else "Tenkan < Kijun"
+    cloud = "zielona" if last["lead_a"] > last["lead_b"] else "czerwona"
+    return f" | Ichimoku: cena {where}, {tk}, chmura przed ceną {cloud}, Kijun {last['kijun']:.2f}"
+
+
 def news_for_ticker(ticker: str, cfg: Settings, analyst) -> str:
     heads = news.ticker_news(ticker, market_of(ticker), cfg.news_max_age_hours, cfg.use_reddit)
     if not heads:
@@ -203,6 +217,17 @@ def news_for_ticker(ticker: str, cfg: Settings, analyst) -> str:
         icon = "✅" if id(h) in trusted_ids else "🚫" if verify.tier(h.source) == verify.SOCIAL else "⚠️"
         lines.append(f"{icon} {h.title} ({h.source}, {h.age_hours():.0f}h)")
     return "\n".join(lines)
+
+
+def compare_strategies(cfg: Settings, period: str) -> str:
+    from . import backtest
+    from .universe import build_universe
+
+    universe = build_universe(cfg.markets, cfg.extra_tickers)
+    benches = {m: BENCHMARKS[m] for m in set(universe.values()) if m in BENCHMARKS}
+    frames = data.download(list(universe) + list(benches.values()), period, cfg.interval, fallback=cfg.data_fallback)
+    res = backtest.compare_variants(frames, universe, benches, cfg)
+    return backtest.format_comparison(res, period, sum(1 for t in universe if t in frames))
 
 
 def scan_market(market: str, cfg: Settings, analyst) -> str:
@@ -227,6 +252,15 @@ def handle(text: str, cfg: Settings, analyst, reply, chat=None) -> None:
         if chat is not None:
             chat.reset()
         reply("🆕 Zaczynamy od nowa. O co chcesz zapytać?")
+        return
+    if cmd == "/porownanie":
+        period = arg.strip().lower() or "5y"
+        if not re.fullmatch(r"\d{1,2}y", period):
+            reply("Podaj okres w latach, np. /porownanie 5y")
+            return
+        reply(f"⏳ Porównuję strategie na danych z {period} (obecna / tylko w trendzie / trend + Ichimoku). "
+              "To potrwa kilka minut - w tym czasie nie odpowiadam na inne wiadomości.")
+        reply(compare_strategies(cfg, period))
         return
     if cmd in ("/wyniki", "/dziennik"):
         if not Path(cfg.journal_path).exists():  # np. bot w GitHub Actions: dziennik z gałęzi "dziennik"
