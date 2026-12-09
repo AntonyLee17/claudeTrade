@@ -3,6 +3,8 @@
 Użycie:
   python main.py scan                 # jednorazowy skan + alert
   python main.py run                  # tryb autonomiczny: skan co LOOP_MINUTES minut
+  python main.py news                 # newsy na bieżąco: sprawdzanie mediów co NEWS_INTERVAL_MIN minut
+  python main.py news --once          # jeden cykl (np. dla GitHub Actions)
   python main.py backtest             # test strategii na historii
   python main.py backtest --tickers AAPL,PKN.WA
 """
@@ -16,7 +18,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from assistant import backtest, data, notifier, scanner, sentiment
+from assistant import backtest, data, news_watch, notifier, scanner, sentiment
 from assistant.config import settings
 from assistant.universe import BENCHMARKS, build_universe, market_of
 
@@ -66,6 +68,31 @@ def cmd_run() -> None:
         time.sleep(settings.loop_minutes * 60)
 
 
+def cmd_news(once: bool) -> None:
+    analyst = sentiment.ClaudeAnalyst(settings.news_model) if settings.use_claude else None
+    if not once:
+        log.info("Monitor newsów: sprawdzam media co %d min (próg ważności %d). Ctrl+C aby zatrzymać.",
+                 settings.news_interval_min, settings.news_alert_min)
+    while True:
+        started = time.time()
+        try:
+            signals = news_watch.active_signals(settings.output_dir)
+            watch = sorted(set(settings.watchlist) | set(signals))
+            items = news_watch.check_once(settings, analyst, watch)
+            if items:
+                text = news_watch.format_alert(items, signals)
+                print(text, flush=True)
+                if notifier.send_telegram(text, settings.telegram_token, settings.telegram_chat_id):
+                    log.info("Wysłano %d newsów na Telegram", len(items))
+            else:
+                log.info("Brak nowych ważnych newsów")
+        except Exception:  # noqa: BLE001 - monitor ma działać dalej
+            log.exception("Błąd cyklu newsów - ponowię za chwilę")
+        if once:
+            return
+        time.sleep(max(30.0, settings.news_interval_min * 60 - (time.time() - started)))
+
+
 def cmd_backtest(tickers: list[str] | None, period: str) -> None:
     universe = {t: market_of(t) for t in tickers} if tickers else build_universe(settings.markets, settings.extra_tickers)
     benches = {m: BENCHMARKS[m] for m in set(universe.values()) if m in BENCHMARKS}
@@ -97,7 +124,8 @@ def cmd_backtest(tickers: list[str] | None, period: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["scan", "run", "backtest"])
+    p.add_argument("command", choices=["scan", "run", "news", "backtest"])
+    p.add_argument("--once", action="store_true", help="news: tylko jeden cykl")
     p.add_argument("--tickers", help="lista tickerów po przecinku (backtest)")
     p.add_argument("--period", default="5y", help="okres backtestu, np. 3y, 5y, 10y")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -111,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
         cmd_scan()
     elif args.command == "run":
         cmd_run()
+    elif args.command == "news":
+        cmd_news(args.once)
     else:
         cmd_backtest(args.tickers.split(",") if args.tickers else None, args.period)
     return 0

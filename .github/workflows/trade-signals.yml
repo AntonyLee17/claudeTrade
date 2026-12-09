@@ -34,6 +34,12 @@ jobs:
           MARKETS: ${{ vars.MARKETS || 'us,pl,de' }}
           ACCOUNT_SIZE: ${{ vars.ACCOUNT_SIZE || '10000' }}
         run: python main.py scan
+      # udostępnij sygnały monitorowi newsów (workflow "News watch")
+      - uses: actions/cache/save@v4
+        if: success()
+        with:
+          path: trade_assistant/output/signals.json
+          key: signals-${{ github.run_id }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,0 +1,57 @@
+name: News watch
+
+# Monitor newsów: co 5 minut w dni robocze (6:00-22:00 UTC) sprawdza media
+# i wysyła na Telegram tylko nowe, ważne wiadomości.
+# Uwaga: GitHub nie gwarantuje punktualności - przy dużym ruchu cykle bywają opóźnione o kilka-kilkanaście minut.
+on:
+  schedule:
+    - cron: "*/5 6-21 * * 1-5"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: news-watch
+  cancel-in-progress: false
+
+jobs:
+  news:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: trade_assistant
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: trade_assistant/requirements.txt
+      - run: pip install -r requirements.txt
+      # pamięć widzianych nagłówków (żeby ten sam news nie przychodził co 5 minut)
+      - uses: actions/cache/restore@v4
+        with:
+          path: trade_assistant/output/news_seen.json
+          key: news-seen-${{ github.run_id }}
+          restore-keys: news-seen-
+      # sygnały z ostatniego wieczornego skanu (ostrzeżenia, gdy news dotyczy Twojej spółki)
+      - uses: actions/cache/restore@v4
+        with:
+          path: trade_assistant/output/signals.json
+          key: signals-${{ github.run_id }}
+          restore-keys: signals-
+      - name: Sprawdź newsy
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          WATCHLIST: ${{ vars.WATCHLIST || 'AAPL,MSFT,NVDA,AMZN,GOOGL,META,TSLA,AMD,NFLX,PLTR' }}
+          NEWS_ALERT_MIN: ${{ vars.NEWS_ALERT_MIN || '65' }}
+        run: python main.py news --once
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: trade_assistant/output/news_seen.json
+          key: news-seen-${{ github.run_id }}
