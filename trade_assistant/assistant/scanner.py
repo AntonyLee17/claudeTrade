@@ -56,7 +56,8 @@ def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: 
 
     if frames is None:
         log.info("Pobieram dane dla %d spółek...", len(universe))
-        frames = data.download(list(universe) + bench_tickers + fx_tickers, cfg.history_period, cfg.interval)
+        frames = data.download(list(universe) + bench_tickers + fx_tickers, cfg.history_period, cfg.interval,
+                               fallback=cfg.data_fallback)
 
     bench_ret = {
         m: frames[BENCHMARKS[m]]["Close"].pct_change(60) for m in markets_used if BENCHMARKS.get(m) in frames
