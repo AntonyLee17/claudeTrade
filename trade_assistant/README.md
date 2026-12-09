@@ -52,9 +52,34 @@ cp .env.example .env      # uzupełnij ustawienia
 ```bash
 python main.py scan        # jednorazowy skan: wynik w konsoli, output/report.html i na Telegramie
 python main.py run         # tryb autonomiczny: skan co LOOP_MINUTES, każdy sygnał wysyłany raz dziennie
+python main.py news        # newsy na bieżąco: sprawdza media co 5 min, ważne wysyła na Telegram
 python main.py backtest    # test strategii na 5 latach historii
 python main.py backtest --tickers AAPL,NVDA,PKN.WA --period 10y
 ```
+
+## Newsy na bieżąco (co 5 minut)
+
+`python main.py news` co 5 minut sprawdza:
+- **media:** CNBC, MarketWatch, Yahoo Finance, Bankier.pl,
+- **Google News:** rynek, Fed, cła, GPW,
+- **Reddit:** r/wallstreetbets, r/stocks, r/StockMarket, r/investing.
+
+Wysyła na Telegram **tylko nowe i ważne** wiadomości. Przykład:
+
+```
+📰 Ważne newsy (14:35)
+
+🔴 [85/100] TSLA
+   Tesla wycofuje 200 tys. aut z powodu wady hamulców - ryzyko kosztów i spadku zaufania.
+   ↳ CNBC: Tesla recalls 200,000 vehicles over brake issue
+   ⚠️ Masz sygnał LONG na TSLA - news jest PRZECIWNY
+```
+
+- **Ocena:** każdy nagłówek dostaje ważność (0-100), wpływ na kurs (+/-) i listę spółek, których dotyczy.
+- **Ostrzeżenia:** jeśli news dotyczy spółki z Twoich ostatnich sygnałów, dostajesz ostrzeżenie, czy go wspiera, czy jest przeciwny.
+- **Bez powtórek:** ten sam news nie przychodzi dwa razy. Przy pierwszym uruchomieniu bot tylko zapamiętuje obecne nagłówki, a alerty zaczyna wysyłać od następnego cyklu.
+- **Koszt Claude'a:** do Claude'a trafiają tylko nagłówki z oznakami ważności, czyli słowami typu Fed, wyniki, przejęcie, cła albo spółka z listy obserwowanych. Pozostałe są pomijane bez kosztu. Szacunkowo wychodzi kilka dolarów dziennie na `claude-opus-5-5` i kilka centów na `NEWS_MODEL=claude-haiku-5-5`.
+- **Najbardziej punktualnie** działa na własnym komputerze albo serwerze (np. VPS za kilkanaście zł miesięcznie): `python main.py news`.
 
 ## Alerty na Telegram (5 minut)
 
@@ -75,6 +100,11 @@ Klucz utworzysz na https://platform.claude.com. Koszt to zwykle kilka centów za
 
 ## W pełni autonomicznie, bez własnego komputera (GitHub Actions)
 
+Dwa workflowy działają same:
+
+- **Trade signals** (`.github/workflows/trade-signals.yml`): wieczorny skan sygnałów, opisany niżej.
+- **News watch** (`.github/workflows/news-watch.yml`): newsy co 5 minut w dni robocze w godzinach 6:00-22:00 UTC. GitHub nie gwarantuje punktualności, więc przy dużym ruchu cykl może się spóźnić o kilka do kilkunastu minut. W repozytorium publicznym GitHub Actions jest darmowe.
+
 Plik `.github/workflows/trade-signals.yml` uruchamia skan w dni robocze o 21:40 UTC, czyli po zamknięciu sesji w USA. Raport zapisuje się w zakładce *Actions → Artifacts*. Konfiguracja:
 
 1. W repozytorium wejdź w **Settings → Secrets and variables → Actions → New repository secret** i dodaj: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `ANTHROPIC_API_KEY` (opcjonalnie).
@@ -92,6 +122,9 @@ Plik `.github/workflows/trade-signals.yml` uruchamia skan w dni robocze o 21:40 
 | `ALLOW_SHORT` | `true` | SHORT na XTB wymaga **CFD na akcje** (zwykłych akcji nie da się sprzedać na krótko) |
 | `ACCOUNT_SIZE` | `10000` | kapitał w PLN |
 | `RISK_PER_TRADE_PCT` | `1` | maksymalna strata na transakcję (% kapitału) |
+| `NEWS_ALERT_MIN` | `65` | minimalna ważność newsa do alertu |
+| `WATCHLIST` | 10 dużych spółek z USA | spółki śledzone szczególnie w newsach |
+| `NEWS_MODEL` | `claude-opus-5-5` | model do oceny newsów (`claude-haiku-5-5` = taniej) |
 
 ## Ograniczenia, o których musisz wiedzieć
 

@@ -79,6 +79,17 @@ class Settings:
     telegram_token: str = _env("TELEGRAM_BOT_TOKEN", "")
     telegram_chat_id: str = _env("TELEGRAM_CHAT_ID", "")
 
+    # --- Monitor newsów na bieżąco (python main.py news) ---
+    news_interval_min: int = _env("NEWS_INTERVAL_MIN", 5)
+    news_alert_min: int = _env("NEWS_ALERT_MIN", 65)  # minimalna ważność newsa (0-100), żeby wysłać alert
+    news_max_batch: int = _env("NEWS_MAX_BATCH", 25)  # max nagłówków ocenianych przez Claude'a w jednym cyklu
+    news_prefilter_min: int = _env("NEWS_PREFILTER_MIN", 20)  # wstępny filtr słownikowy przed Claude'em
+    news_model: str = _env("NEWS_MODEL", _env("CLAUDE_MODEL", "claude-opus-5-5"))  # model do oceny newsów
+    watchlist: list[str] = field(
+        default_factory=lambda: [t.strip() for t in _env(
+            "WATCHLIST", "AAPL,MSFT,NVDA,AMZN,GOOGL,META,TSLA,AMD,NFLX,PLTR").split(",") if t.strip()]
+    )
+
     # --- Tryb autonomiczny ---
     loop_minutes: int = _env("LOOP_MINUTES", 60)
     output_dir: str = _env("OUTPUT_DIR", str(Path(__file__).resolve().parent.parent / "output"))
