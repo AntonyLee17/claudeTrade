@@ -6,7 +6,8 @@ Komendy:
   /newsy TSLA            - najnowsze newsy o spółce z oceną Claude'a
   /wyniki                - dziennik wyników wysłanych sygnałów
   /pomoc                 - lista komend
-  samo "NVDA" albo "orlen" też działa jak /analiza
+  zwykła wiadomość ("co sądzisz o orlenie?", "co ciekawego na GPW?") - rozmowa z Claude (chat.py),
+  a bez klucza Claude: samo "NVDA" albo "orlen" działa jak /analiza
 
 Bot odpowiada TYLKO na wiadomości z Twojego czatu (TELEGRAM_CHAT_ID) - obcy nie mogą go używać.
 """
@@ -22,6 +23,7 @@ from pathlib import Path
 import numpy as np
 import requests
 
+from . import chat as chat_mod
 from . import data, journal, news, notifier, risk, scanner, sentiment
 from .config import Settings
 from .signals import direction_from_score, explain, score_frame
@@ -52,12 +54,20 @@ _DE_BASE = {t.split(".")[0] for t in DE}
 _US = set(US)
 MARKETS = {"us": "USA (~120 dużych spółek)", "us_full": "całe S&P 500", "pl": "GPW", "de": "DAX 40"}
 
-HELP = """🤖 Co potrafię:
+HELP = """🤖 Pisz do mnie normalnie, jak do analityka, np.:
+• co sądzisz o orlenie?
+• czy to dobry moment na nvidię, czy lepiej poczekać?
+• co ciekawego dziś na GPW?
+• jak idą moje sygnały?
+• co się dzieje na świecie i jak to wpływa na rynek?
+
+Skróty (działają też bez Claude):
 
 /analiza NVDA - analiza spółki (możesz podać do 5: /analiza AAPL PKN.WA SAP.DE)
 /rynek pl - przeskanuj cały rynek: us, us_full, pl, de
 /newsy TSLA - najnowsze newsy o spółce z oceną
 /wyniki - dziennik: ile zarobiły wysłane sygnały
+/nowa - zacznij rozmowę od nowa
 /pomoc - ta lista
 
 Możesz też napisać samą nazwę: NVDA, orlen, cd projekt, rheinmetall.
@@ -188,14 +198,20 @@ def scan_market(market: str, cfg: Settings, analyst) -> str:
 
 
 # ------------------------------------------------------------------ obsługa wiadomości
-def handle(text: str, cfg: Settings, analyst, reply) -> None:
-    """Rozpoznaje komendę i wysyła odpowiedź funkcją reply(text)."""
+def handle(text: str, cfg: Settings, analyst, reply, chat=None) -> None:
+    """Rozpoznaje komendę i wysyła odpowiedź funkcją reply(text).
+    Zwykłe wiadomości (bez "/") idą do rozmowy z Claude (chat.ChatAgent), jeśli jest dostępny."""
     text = text.strip()
     cmd, _, arg = text.partition(" ")
     cmd = cmd.lower().split("@")[0]  # /analiza@NazwaBota -> /analiza
 
     if cmd in ("/start", "/pomoc", "/help"):
         reply(HELP)
+        return
+    if cmd == "/nowa":
+        if chat is not None:
+            chat.reset()
+        reply("🆕 Zaczynamy od nowa. O co chcesz zapytać?")
         return
     if cmd in ("/wyniki", "/dziennik"):
         if not Path(cfg.journal_path).exists():  # np. bot w GitHub Actions: dziennik z gałęzi "dziennik"
@@ -225,7 +241,12 @@ def handle(text: str, cfg: Settings, analyst, reply) -> None:
         reply("Nie znam tej komendy.\n\n" + HELP)
         return
     else:
-        tickers = parse_tickers(text, strict=True)  # zwykła wiadomość z nazwą spółki
+        if chat is not None and not chat.disabled:
+            answer = chat.ask(text, reply)
+            if answer is not None:
+                reply(answer)
+                return
+        tickers = parse_tickers(text, strict=True)  # bez Claude: zwykła wiadomość z nazwą spółki
     if not tickers:
         reply("Nie rozpoznałem spółki. Napisz np. /analiza NVDA albo po prostu: orlen\n\n/pomoc - lista komend")
         return
@@ -245,6 +266,7 @@ class TelegramBot:
         self.cfg = cfg
         self.analyst = analyst
         self.state = Path(cfg.output_dir) / "telegram_offset.json"
+        self.chat = chat_mod.ChatAgent(cfg, analyst)
 
     def _call(self, method: str, http_timeout: float = 30, **params):
         r = requests.post(API.format(token=self.cfg.telegram_token, method=method), data=params, timeout=http_timeout)
@@ -263,6 +285,12 @@ class TelegramBot:
 
     def reply(self, text: str) -> None:
         notifier.send_telegram(text, self.cfg.telegram_token, self.cfg.telegram_chat_id)
+
+    def typing(self) -> None:
+        try:
+            self._call("sendChatAction", http_timeout=10, chat_id=self.cfg.telegram_chat_id, action="typing")
+        except requests.RequestException:
+            pass
 
     def poll(self, wait: int = 0) -> int:
         """Pobiera i obsługuje nowe wiadomości. Zwraca liczbę obsłużonych komend."""
@@ -283,7 +311,8 @@ class TelegramBot:
                 log.info("Pomijam starą wiadomość: %s", text[:40])
                 continue
             log.info("Komenda: %s", text[:80])
-            handle(text, self.cfg, self.analyst, self.reply)
+            self.typing()
+            handle(text, self.cfg, self.analyst, self.reply, self.chat)
             handled += 1
         return handled
 

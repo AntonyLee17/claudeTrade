@@ -179,7 +179,7 @@ def cmd_serve() -> None:
     threading.Thread(target=cmd_news, args=(False,), name="newsy", daemon=True).start()
     threading.Thread(target=scan_scheduler, name="skan", daemon=True).start()
     notifier.send_telegram(
-        f"🟢 Bot działa na komputerze.\n• odpowiadam od razu - napisz /pomoc\n• newsy co {settings.news_interval_min} min\n"
+        f"🟢 Bot działa na komputerze.\n• pisz do mnie normalnie, np. „co sądzisz o orlenie?”\n• newsy co {settings.news_interval_min} min\n"
         f"• sygnały LONG/SHORT w dni robocze o {settings.scan_time}",
         settings.telegram_token, settings.telegram_chat_id)
     log.info("Bot działa. Zostaw to okno otwarte. Zamknięcie okna = wyłączenie bota.")
