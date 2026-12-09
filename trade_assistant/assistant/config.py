@@ -84,6 +84,7 @@ class Settings:
     news_interval_min: int = _env("NEWS_INTERVAL_MIN", 5)
     news_alert_min: int = _env("NEWS_ALERT_MIN", 65)  # minimalna ważność newsa (0-100), żeby wysłać alert
     news_max_batch: int = _env("NEWS_MAX_BATCH", 25)  # max nagłówków ocenianych przez Claude'a w jednym cyklu
+    dashboard_port: int = _env("DASHBOARD_PORT", 8765)  # panel na komputerze: http://127.0.0.1:8765
     news_confirm_wait_min: int = _env("NEWS_CONFIRM_WAIT_MIN", 15)  # ile minut czekać na 2. źródło niepotwierdzonego newsa
     news_prefilter_min: int = _env("NEWS_PREFILTER_MIN", 20)  # wstępny filtr słownikowy przed Claude'em
     news_model: str = _env("NEWS_MODEL", _env("CLAUDE_MODEL", "claude-opus-5-5"))  # model do oceny newsów

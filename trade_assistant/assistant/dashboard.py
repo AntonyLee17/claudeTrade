@@ -1,0 +1,271 @@
+"""Panel na komputerze: okno aplikacji z sygnałami, pozycjami, cenami na żywo, newsami i rozmową z botem.
+
+Bot (tryb serve) uruchamia mały serwer na http://127.0.0.1:8765 (tylko ten komputer - z sieci nie
+da się na niego wejść). Ikona "claudeTrade" na pulpicie otwiera go w osobnym oknie jak aplikację.
+
+  /             - panel
+  /api/state    - wszystko naraz w JSON (panel odświeża co 30 s)
+  /api/analyze  - ?t=NVDA: analiza spółki (to samo co /analiza w Telegramie)
+  /api/chat     - POST {"text": ...}: rozmowa jak w Telegramie
+"""
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+import urllib.parse
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from . import data, journal
+from .config import Settings
+
+log = logging.getLogger(__name__)
+
+INDICES = [("S&P 500", "SPY"), ("Nasdaq 100", "QQQ"), ("WIG20", "WIG20.WA"), ("DAX", "^GDAXI"),
+           ("USD/PLN", "USDPLN=X"), ("EUR/PLN", "EURPLN=X")]
+PRICE_REFRESH_SEC = 5 * 60
+
+# stan bota - uzupełniany przez main.py (serve)
+STATUS: dict = {"started": time.time(), "last_news": None, "last_scan": None, "news_count": 0}
+
+
+class Prices:
+    """Ceny na żywo (opóźnienie Yahoo ok. 15 min) dla indeksów, sygnałów i otwartych pozycji."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.data: dict[str, dict] = {}
+        self.updated: float | None = None
+
+    def refresh(self, tickers: list[str], fallback: bool) -> None:
+        if not tickers:
+            return
+        frames = data.download(sorted(set(tickers)), "10d", "1d", fallback=fallback)
+        out = {}
+        for t, df in frames.items():
+            if df is None or df.empty:
+                continue
+            close = df["Close"].dropna()
+            if close.empty:
+                continue
+            last = float(close.iloc[-1])
+            prev = float(close.iloc[-2]) if len(close) > 1 else last
+            out[t] = {"price": last, "change_pct": (last / prev - 1) * 100 if prev else 0.0}
+        with self.lock:
+            self.data.update(out)
+            self.updated = time.time()
+
+    def get(self, t: str) -> dict | None:
+        with self.lock:
+            return self.data.get(t)
+
+
+def _read_json(path: Path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else default
+    except (json.JSONDecodeError, OSError):
+        return default
+
+
+def _progress(direction: str, entry: float, sl: float, tp: float, price: float | None) -> float | None:
+    """Gdzie jest cena między SL (-100%) a TP (+100%), licząc od wejścia (0)."""
+    if price is None or entry is None:
+        return None
+    s = 1 if direction == "LONG" else -1
+    move = s * (price - entry)
+    if move >= 0:
+        span = abs(tp - entry)
+        return round(min(1.5, move / span) * 100, 0) if span else None
+    span = abs(entry - sl)
+    return round(max(-1.5, move / span) * 100, 0) if span else None
+
+
+class App:
+    def __init__(self, cfg: Settings, analyst=None):
+        self.cfg = cfg
+        self.analyst = analyst
+        self.prices = Prices()
+        self._chat = None
+        self._chat_lock = threading.Lock()
+
+    # ------------------------------------------------------------ dane
+    def watched_tickers(self) -> list[str]:
+        sig = _read_json(Path(self.cfg.output_dir) / "signals.json", {})
+        tickers = [s["ticker"] for s in sig.get("signals", [])]
+        if Path(self.cfg.journal_path).exists():
+            tickers += journal.Journal(self.cfg.journal_path, self.cfg.journal_max_hold).open_tickers()
+        return [t for _, t in INDICES] + tickers
+
+    def price_loop(self) -> None:
+        while True:
+            try:
+                self.prices.refresh(self.watched_tickers(), self.cfg.data_fallback)
+            except Exception:  # noqa: BLE001
+                log.exception("Panel: odświeżanie cen")
+            time.sleep(PRICE_REFRESH_SEC)
+
+    def state(self) -> dict:
+        cfg = self.cfg
+        out_dir = Path(cfg.output_dir)
+        sig = _read_json(out_dir / "signals.json", {})
+        signals = []
+        for s in sig.get("signals", []):
+            live = self.prices.get(s["ticker"]) or {}
+            price = live.get("price")
+            signals.append({**{k: s.get(k) for k in ("ticker", "market", "direction", "final_score", "price",
+                                                     "stop_loss", "take_profit", "position_size", "risk_amount",
+                                                     "reasons", "news_summary", "rsi")},
+                            "live": price, "change_pct": live.get("change_pct"),
+                            "progress": _progress(s["direction"], s["price"], s["stop_loss"], s["take_profit"], price)})
+        positions, closed, stats = [], [], {}
+        if Path(cfg.journal_path).exists():
+            j = journal.Journal(cfg.journal_path, cfg.journal_max_hold)
+            stats = j.stats()
+            for e in j.entries:
+                if e.is_open:
+                    live = self.prices.get(e.ticker) or {}
+                    price = live.get("price") or e.last_price
+                    ref = e.entry_price or e.signal_price
+                    s = 1 if e.direction == "LONG" else -1
+                    risk = abs(ref - e.stop_loss) or None
+                    positions.append({"ticker": e.ticker, "direction": e.direction, "status": e.status,
+                                      "signal_date": e.signal_date, "entry": ref, "stop_loss": e.stop_loss,
+                                      "take_profit": e.take_profit, "live": price, "sessions": e.sessions,
+                                      "change_pct": live.get("change_pct"),
+                                      "r_now": round(s * (price - ref) / risk, 2) if price and risk else None,
+                                      "progress": _progress(e.direction, ref, e.stop_loss, e.take_profit, price)})
+            done = [e for e in j.entries if not e.is_open]
+            closed = [{"ticker": e.ticker, "direction": e.direction, "status": e.status, "exit_date": e.exit_date,
+                       "r": e.r_multiple, "pct": e.pct} for e in sorted(done, key=lambda e: e.exit_date or "",
+                                                                       reverse=True)[:12]]
+        indices = []
+        for name, t in INDICES:
+            live = self.prices.get(t)
+            if live:
+                indices.append({"name": name, "ticker": t, **live})
+        feed = _read_json(out_dir / "news_feed.json", [])[:80]
+        last_scan_file = out_dir / "last_scan.txt"
+        return {
+            "now": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "status": {**STATUS, "scan_time": cfg.scan_time, "news_interval": cfg.news_interval_min,
+                       "prices_updated": self.prices.updated,
+                       "last_scan_day": last_scan_file.read_text().strip() if last_scan_file.exists() else ""},
+            "account_size": cfg.account_size,
+            "risk_pct": cfg.risk_per_trade_pct,
+            "indices": indices,
+            "scan": {"timestamp": sig.get("timestamp"), "scanned": sig.get("scanned"),
+                     "sentiment": sig.get("market_sentiment"), "signals": signals},
+            "positions": positions,
+            "closed": closed,
+            "stats": stats,
+            "news": feed,
+        }
+
+    def analyze(self, ticker: str) -> str:
+        from . import telegram_bot as tb
+
+        t = tb.normalize_ticker(ticker)
+        return tb.analyze_ticker(t, self.cfg, self.analyst)
+
+    def chat(self, text: str) -> str:
+        from . import telegram_bot as tb
+        from .chat import ChatAgent
+
+        with self._chat_lock:
+            if self._chat is None:
+                self._chat = ChatAgent(self.cfg, self.analyst)
+            if text.strip().lower() in ("/nowa", "nowa rozmowa"):
+                self._chat.reset()
+                return "🆕 Zaczynamy od nowa."
+            notes: list[str] = []
+            if not self._chat.disabled:
+                answer = self._chat.ask(text, notes.append)
+                if answer is not None:
+                    return "\n\n".join(notes + [answer])
+            # bez Claude'a: jak w Telegramie - nazwa spółki = analiza
+            tickers = tb.parse_tickers(text, strict=True)
+            if not tickers:
+                return "Rozmowa wymaga klucza Claude (ANTHROPIC_API_KEY). Wpisz nazwę spółki, np. NVDA albo orlen."
+            return "\n\n".join(tb.analyze_ticker(t, self.cfg, self.analyst) for t in tickers)
+
+
+def make_handler(app: App):
+    page = (Path(__file__).parent / "dashboard.html").read_bytes()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):  # bez zaśmiecania okna bota
+            log.debug("panel: " + fmt, *args)
+
+        def _send(self, code: int, body: bytes, ctype: str) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, obj, code: int = 200) -> None:
+            self._send(code, json.dumps(obj, ensure_ascii=False, default=str).encode("utf-8"),
+                       "application/json; charset=utf-8")
+
+        def _allowed(self) -> bool:
+            # nagłówek ustawiany tylko przez panel: obce strony w przeglądarce nie mogą wołać API
+            return self.headers.get("X-ClaudeTrade") == "1"
+
+        def do_GET(self):  # noqa: N802
+            url = urllib.parse.urlparse(self.path)
+            if url.path in ("/", "/index.html"):
+                return self._send(200, page, "text/html; charset=utf-8")
+            if url.path == "/api/ping":
+                return self._json({"ok": True})
+            if not self._allowed():
+                return self._json({"error": "forbidden"}, 403)
+            if url.path == "/api/state":
+                return self._json(app.state())
+            if url.path == "/api/analyze":
+                t = urllib.parse.parse_qs(url.query).get("t", [""])[0].strip()
+                if not t:
+                    return self._json({"error": "podaj spółkę"}, 400)
+                try:
+                    return self._json({"text": app.analyze(t)})
+                except Exception as exc:  # noqa: BLE001
+                    log.exception("Panel: analiza %s", t)
+                    return self._json({"text": f"⚠️ Błąd analizy: {exc}"})
+            return self._json({"error": "not found"}, 404)
+
+        def do_POST(self):  # noqa: N802
+            if self.path != "/api/chat" or not self._allowed():
+                return self._json({"error": "forbidden"}, 403)
+            try:
+                n = min(int(self.headers.get("Content-Length", 0)), 20000)
+                text = str(json.loads(self.rfile.read(n) or b"{}").get("text", "")).strip()
+            except (ValueError, json.JSONDecodeError):
+                return self._json({"error": "zły format"}, 400)
+            if not text:
+                return self._json({"text": "Napisz coś 🙂"})
+            try:
+                return self._json({"text": app.chat(text)})
+            except Exception as exc:  # noqa: BLE001
+                log.exception("Panel: rozmowa")
+                return self._json({"text": f"⚠️ Błąd: {exc}"})
+
+    return Handler
+
+
+def start(cfg: Settings, analyst=None, port: int | None = None) -> ThreadingHTTPServer | None:
+    """Uruchamia panel w tle. Zwraca serwer albo None, gdy port jest zajęty."""
+    app = App(cfg, analyst)
+    port = port or cfg.dashboard_port
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app))
+    except OSError as exc:
+        log.warning("Panel nie wystartował (port %d zajęty?): %s", port, exc)
+        return None
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, name="panel", daemon=True).start()
+    threading.Thread(target=app.price_loop, name="ceny", daemon=True).start()
+    log.info("Panel: http://127.0.0.1:%d (ikona claudeTrade na pulpicie)", port)
+    return server

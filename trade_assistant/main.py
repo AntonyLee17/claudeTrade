@@ -23,7 +23,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from assistant import backtest, data, journal, news_watch, notifier, scanner, sentiment, telegram_bot
+from assistant import backtest, dashboard, data, journal, news_watch, notifier, scanner, sentiment, telegram_bot
 from assistant.config import settings
 from assistant.universe import BENCHMARKS, build_universe, market_of
 
@@ -105,6 +105,7 @@ def cmd_news(once: bool) -> None:
             signals = news_watch.active_signals(settings.output_dir, settings.journal_path)
             watch = sorted(set(settings.watchlist) | set(signals))
             items = news_watch.check_once(settings, analyst, watch)
+            dashboard.STATUS["last_news"] = time.time()
             if items:
                 text = news_watch.format_alert(items, signals)
                 print(text, flush=True)
@@ -192,11 +193,38 @@ def scan_scheduler() -> None:
                 log.info("Pora na wieczorny skan sygnałów")
                 with BUSY:
                     cmd_scan()
+                dashboard.STATUS["last_scan"] = time.time()
                 marker.parent.mkdir(parents=True, exist_ok=True)
                 marker.write_text(now.strftime("%Y-%m-%d"))
         except Exception:  # noqa: BLE001
             log.exception("Błąd wieczornego skanu - spróbuję za chwilę")
         time.sleep(60)
+
+
+def ensure_desktop_shortcut() -> None:
+    """Windows: raz tworzy na pulpicie ikonę "claudeTrade", która otwiera panel jak aplikację."""
+    import os
+    import subprocess
+
+    marker = Path(settings.output_dir) / "shortcut_done.txt"
+    if os.name != "nt" or marker.exists():
+        return
+    here = Path(__file__).resolve().parent
+    ps = (
+        "$d=[Environment]::GetFolderPath('Desktop');"
+        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'claudeTrade.lnk'));"
+        f"$s.TargetPath='{here / 'claudeTrade.bat'}';$s.WorkingDirectory='{here}';"
+        f"$s.IconLocation='{here / 'assets' / 'claudetrade.ico'}';$s.WindowStyle=7;"
+        "$s.Description='claudeTrade - panel sygnałów i newsów';$s.Save()"
+    )
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+                       check=True, timeout=30, capture_output=True)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("ok")
+        log.info("Utworzono ikonę claudeTrade na pulpicie")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Nie udało się utworzyć ikony na pulpicie: %s", exc)
 
 
 def cmd_serve() -> None:
@@ -210,9 +238,12 @@ def cmd_serve() -> None:
     threading.Thread(target=cmd_news, args=(False,), name="newsy", daemon=True).start()
     threading.Thread(target=scan_scheduler, name="skan", daemon=True).start()
     threading.Thread(target=update_watcher, name="aktualizacje", daemon=True).start()
+    dashboard.start(settings, _analyst())
+    ensure_desktop_shortcut()
     notifier.send_telegram(
         f"🟢 Bot działa na komputerze.\n• pisz do mnie normalnie, np. „co sądzisz o orlenie?”\n• newsy co {settings.news_interval_min} min\n"
-        f"• sygnały LONG/SHORT w dni robocze o {settings.scan_time}\n• sam się aktualizuję, gdy jest nowa wersja",
+        f"• sygnały LONG/SHORT w dni robocze o {settings.scan_time}\n• sam się aktualizuję, gdy jest nowa wersja\n"
+        f"• panel na komputerze: ikona claudeTrade na pulpicie",
         settings.telegram_token, settings.telegram_chat_id)
     log.info("Bot działa. Zostaw to okno otwarte. Zamknięcie okna = wyłączenie bota.")
     cmd_bot(once=False)
