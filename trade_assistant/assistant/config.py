@@ -94,6 +94,8 @@ class Settings:
     # --- Dziennik wyników sygnałów ---
     journal_path: str = _env("JOURNAL_PATH", str(Path(__file__).resolve().parent.parent / "output" / "dziennik.csv"))
     journal_max_hold: int = _env("JOURNAL_MAX_HOLD", 20)  # po ilu sesjach zamykamy pozycję "czasowo"
+    # adres dziennika prowadzonego przez GitHub Actions (gałąź "dziennik") - żeby /wyniki działało też z komputera
+    journal_url: str = _env("JOURNAL_URL", "")
 
     # --- Tryb autonomiczny ---
     loop_minutes: int = _env("LOOP_MINUTES", 60)

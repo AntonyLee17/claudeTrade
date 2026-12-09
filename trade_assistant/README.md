@@ -37,6 +37,27 @@ Bot samodzielnie przegląda około 200 spółek z USA, GPW i Niemiec. Wybiera te
    - Kurs walut jest przeliczany na PLN.
    - Bot uwzględnia akcje ułamkowe XTB.
 
+## Uruchomienie na komputerze z Windows (odpowiedzi od razu)
+
+1. **Zainstaluj Pythona** ze strony https://www.python.org/downloads/. W pierwszym oknie instalatora **zaznacz „Add python.exe to PATH”**.
+2. **Pobierz bota:** https://github.com/AntonyLee17/claudeTrade/archive/refs/heads/main.zip, a potem kliknij plik prawym przyciskiem i wybierz *Wyodrębnij wszystkie*.
+3. Otwórz folder `trade_assistant`, kliknij pasek adresu w Eksploratorze, wpisz `cmd` i naciśnij Enter. Otworzy się czarne okno. Wpisz w nim:
+   ```
+   pip install -r requirements.txt
+   copy .env.example .env
+   notepad .env
+   ```
+4. **Uzupełnij `.env` w Notatniku:**
+   - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `ANTHROPIC_API_KEY`,
+   - `JOURNAL_URL=https://raw.githubusercontent.com/AntonyLee17/claudeTrade/dziennik/dziennik.csv`.
+
+   Zapisz plik (Ctrl+S).
+5. **Uruchom bota:** kliknij dwukrotnie `start_bot.bat`. Na Telegram przyjdzie wiadomość „🟢 Bot uruchomiony na komputerze”.
+6. **Automatyczny start z Windows:** naciśnij Win+R, wpisz `shell:startup` i naciśnij Enter. Do otwartego folderu przeciągnij **prawym** przyciskiem myszy plik `start_bot.bat` i wybierz *Utwórz skróty tutaj*.
+7. **Wyłącz usypianie komputera:** *Ustawienia → System → Zasilanie → Ekran i uśpienie*, a przy zasilaniu z sieci ustaw uśpienie na *Nigdy*.
+
+`start_bot.bat` uruchamia `python main.py serve`, czyli rozmowę w Telegramie z odpowiedziami od razu oraz newsy co 5 minut. Wieczorny skan sygnałów i dziennik wyników dalej działają na GitHubie.
+
 ## Instalacja
 
 Potrzebny jest Python 3.10 lub nowszy.
