@@ -53,9 +53,29 @@ cp .env.example .env      # uzupełnij ustawienia
 python main.py scan        # jednorazowy skan: wynik w konsoli, output/report.html i na Telegramie
 python main.py run         # tryb autonomiczny: skan co LOOP_MINUTES, każdy sygnał wysyłany raz dziennie
 python main.py news        # newsy na bieżąco: sprawdza media co 5 min, ważne wysyła na Telegram
+python main.py bot         # rozmowa w Telegramie: /analiza NVDA, /rynek pl, /newsy TSLA
 python main.py backtest    # test strategii na 5 latach historii
 python main.py backtest --tickers AAPL,NVDA,PKN.WA --period 10y
 ```
+
+## Rozmowa z botem w Telegramie
+
+Napisz do swojego bota w Telegramie:
+
+| Wiadomość | Co dostajesz |
+|---|---|
+| `/analiza NVDA` | analiza spółki: ocena techniczna, składowe, trend, newsy (Claude) i plan z SL/TP, jeśli jest sygnał |
+| `/analiza AAPL PKN.WA SAP.DE` | do 5 spółek naraz |
+| `orlen`, `cd projekt`, `NVDA` | sama nazwa albo ticker działa jak `/analiza` |
+| `/rynek pl` | skan całego rynku: `us`, `us_full`, `pl`, `de` |
+| `/newsy TSLA` | najnowsze nagłówki o spółce z oceną |
+| `/pomoc` | lista komend |
+
+Bot odpowiada **tylko na wiadomości z Twojego czatu** (`TELEGRAM_CHAT_ID`), więc obcy nie mogą go używać.
+
+Bot może działać na dwa sposoby:
+- **W GitHub Actions** (workflow *Telegram bot*): sprawdza wiadomości co około 5 minut, codziennie w godzinach 5:00-23:00 UTC. Odpowiedź przychodzi z opóźnieniem 5-15 minut.
+- **Na własnym komputerze:** `python main.py bot`. Odpowiada od razu, ale komputer musi być włączony.
 
 ## Newsy na bieżąco (co 5 minut)
 
