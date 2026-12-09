@@ -154,6 +154,15 @@ Wysyła na Telegram **tylko nowe i ważne** wiadomości. Przykład:
 - **Koszt Claude'a:** do Claude'a trafiają tylko nagłówki z oznakami ważności, czyli słowami typu Fed, wyniki, przejęcie, cła albo spółka z listy obserwowanych. Pozostałe są pomijane bez kosztu. Szacunkowo wychodzi kilka dolarów dziennie na `claude-opus-5-5` i kilka centów na `NEWS_MODEL=claude-haiku-5-5`.
 - **Najbardziej punktualnie** działa na własnym komputerze albo serwerze (np. VPS za kilkanaście zł miesięcznie): `python main.py news`.
 
+## Automatyczne aktualizacje
+
+`start_bot.bat` przed każdym startem uruchamia `update.py`, który sprawdza, czy na GitHubie (gałąź `main`) jest nowa
+wersja. Jeśli jest, pobiera ją i podmienia pliki programu (`assistant/`, `main.py`, `requirements.txt`...).
+W razie potrzeby doinstalowuje nowe biblioteki. Działający bot sprawdza to też co godzinę: gdy pojawi się nowa wersja,
+pisze w Telegramie „🔄 aktualizuję się” i po minucie wraca już z nową wersją. Nie dzieje się to w trakcie wieczornego skanu.
+
+Aktualizacja **nie rusza** Twojego `.env`, dziennika ani folderu `output/`. Wyłączenie: `AUTO_UPDATE=false` w `.env`.
+
 ## Ochrona przed fake newsami
 
 Bot nie wierzy pojedynczym nagłówkom:
