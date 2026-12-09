@@ -2,9 +2,9 @@ name: Trade signals
 
 # Autonomiczny skan bez własnego serwera: GitHub uruchamia bota w dni robocze
 # po zamknięciu sesji w USA (świece dzienne z USA, GPW i Niemiec są już zamknięte).
+# Automatyczny harmonogram wyłączony: GitHub uruchamiał go zawodnie, a bot działa teraz na komputerze
+# (python main.py serve / start_bot.bat). Ręcznie: zakładka Actions -> Run workflow.
 on:
-  schedule:
-    - cron: "40 21 * * 1-5"
   workflow_dispatch: {}
 
 permissions:

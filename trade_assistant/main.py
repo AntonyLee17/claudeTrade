@@ -8,7 +8,7 @@ Użycie:
   python main.py bot                  # rozmowa w Telegramie: /analiza NVDA, /rynek pl, /newsy TSLA
   python main.py bot --once           # obsłuż zaległe wiadomości i zakończ (GitHub Actions)
   python main.py wyniki               # dziennik: ile zarobiły wysłane sygnały
-  python main.py serve                # wszystko w jednym oknie: rozmowa w Telegramie + newsy co 5 min
+  python main.py serve                # tryb autonomiczny: rozmowa w Telegramie, newsy co 5 min, wieczorny skan
   python main.py backtest             # test strategii na historii
   python main.py backtest --tickers AAPL,PKN.WA
 """
@@ -102,7 +102,7 @@ def cmd_news(once: bool) -> None:
     while True:
         started = time.time()
         try:
-            signals = news_watch.active_signals(settings.output_dir, settings.journal_url)
+            signals = news_watch.active_signals(settings.output_dir, settings.journal_path)
             watch = sorted(set(settings.watchlist) | set(signals))
             items = news_watch.check_once(settings, analyst, watch)
             if items:
@@ -140,14 +140,48 @@ def cmd_results() -> None:
     print(journal.format_summary(j, settings.account_size, settings.risk_per_trade_pct))
 
 
+def scan_due(now: datetime, scan_time: str, last_scan: str) -> bool:
+    """Czy pora na wieczorny skan: dzień roboczy, po godzinie SCAN_TIME i dziś jeszcze nie było skanu.
+
+    Jeśli komputer był wyłączony o tej porze, skan nadrabia się po włączeniu (tego samego dnia)."""
+    if now.weekday() >= 5:
+        return False
+    hh, mm = (int(x) for x in scan_time.split(":"))
+    return (now.hour, now.minute) >= (hh, mm) and last_scan != now.strftime("%Y-%m-%d")
+
+
+def scan_scheduler() -> None:
+    """Wątek: codzienny skan sygnałów + rozliczenie dziennika o SCAN_TIME (czas lokalny komputera)."""
+    marker = Path(settings.output_dir) / "last_scan.txt"
+    log.info("Wieczorny skan sygnałów: dni robocze o %s (czas komputera)", settings.scan_time)
+    while True:
+        try:
+            now = datetime.now()
+            last = marker.read_text().strip() if marker.exists() else ""
+            if scan_due(now, settings.scan_time, last):
+                log.info("Pora na wieczorny skan sygnałów")
+                cmd_scan()
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.write_text(now.strftime("%Y-%m-%d"))
+        except Exception:  # noqa: BLE001
+            log.exception("Błąd wieczornego skanu - spróbuję za chwilę")
+        time.sleep(60)
+
+
 def cmd_serve() -> None:
-    """Tryb dla własnego komputera: odpowiedzi w Telegramie od razu + monitor newsów w tle."""
+    """Tryb autonomiczny na własnym komputerze: rozmowa w Telegramie, newsy co 5 min i wieczorny skan."""
     if not settings.telegram_token or not settings.telegram_chat_id:
         log.error("Ustaw TELEGRAM_BOT_TOKEN i TELEGRAM_CHAT_ID w pliku .env")
         return
+    # jednorazowo przenieś dziennik prowadzony wcześniej przez GitHub (jeśli lokalnego jeszcze nie ma)
+    if not Path(settings.journal_path).exists() and journal.fetch_remote(settings.journal_url, settings.journal_path):
+        log.info("Pobrano dotychczasowy dziennik z GitHuba")
     threading.Thread(target=cmd_news, args=(False,), name="newsy", daemon=True).start()
-    notifier.send_telegram("🟢 Bot uruchomiony na komputerze - odpowiadam od razu. Napisz /pomoc.",
-                           settings.telegram_token, settings.telegram_chat_id)
+    threading.Thread(target=scan_scheduler, name="skan", daemon=True).start()
+    notifier.send_telegram(
+        f"🟢 Bot działa na komputerze.\n• odpowiadam od razu - napisz /pomoc\n• newsy co {settings.news_interval_min} min\n"
+        f"• sygnały LONG/SHORT w dni robocze o {settings.scan_time}",
+        settings.telegram_token, settings.telegram_chat_id)
     log.info("Bot działa. Zostaw to okno otwarte. Zamknięcie okna = wyłączenie bota.")
     cmd_bot(once=False)
 

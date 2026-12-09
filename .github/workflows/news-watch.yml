@@ -3,9 +3,9 @@ name: News watch
 # Monitor newsów: co 5 minut w dni robocze (6:00-22:00 UTC) sprawdza media
 # i wysyła na Telegram tylko nowe, ważne wiadomości.
 # Uwaga: GitHub nie gwarantuje punktualności - przy dużym ruchu cykle bywają opóźnione o kilka-kilkanaście minut.
+# Automatyczny harmonogram wyłączony: GitHub uruchamiał go zawodnie, a bot działa teraz na komputerze
+# (python main.py serve / start_bot.bat). Ręcznie: zakładka Actions -> Run workflow.
 on:
-  schedule:
-    - cron: "*/5 6-21 * * 1-5"
   workflow_dispatch: {}
 
 permissions:

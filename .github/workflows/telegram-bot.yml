@@ -3,9 +3,9 @@ name: Telegram bot
 # Odpowiada na Twoje wiadomości do bota (/analiza NVDA, /rynek pl, /newsy TSLA).
 # GitHub sprawdza wiadomości co ~5 minut (bywa wolniej przy dużym ruchu), więc odpowiedź
 # przychodzi z opóźnieniem. Natychmiastowe odpowiedzi: uruchom `python main.py bot` na własnym komputerze.
+# Automatyczny harmonogram wyłączony: GitHub uruchamiał go zawodnie, a bot działa teraz na komputerze
+# (python main.py serve / start_bot.bat). Ręcznie: zakładka Actions -> Run workflow.
 on:
-  schedule:
-    - cron: "*/5 5-22 * * *"
   workflow_dispatch: {}
 
 permissions:

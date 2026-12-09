@@ -247,16 +247,16 @@ def format_alert(items: list[NewsItem], signals: dict[str, str]) -> str:
     return "\n".join(lines).strip()
 
 
-def active_signals(output_dir: str, url: str = "") -> dict[str, str]:
-    """Sygnały z ostatniego skanu - żeby ostrzegać, gdy news dotyczy Twojej pozycji.
+def active_signals(output_dir: str, journal_path: str = "") -> dict[str, str]:
+    """Spółki, na które masz sygnał - żeby ostrzegać, gdy news dotyczy Twojej pozycji.
 
-    Gdy podano url (dziennik z GitHuba), bierzemy otwarte pozycje z dziennika - działa też na komputerze."""
-    if url:
+    Najpierw otwarte pozycje z dziennika wyników, a gdy go nie ma - sygnały z ostatniego skanu."""
+    if journal_path and Path(journal_path).exists():
         try:
-            df = pd.read_csv(url)
+            df = pd.read_csv(journal_path)
             return {r.ticker: r.direction for r in df.itertuples() if r.status in ("OCZEKUJE", "OTWARTA")}
         except Exception as exc:  # noqa: BLE001
-            log.debug("Dziennik z %s: %s", url, exc)
+            log.debug("Dziennik %s: %s", journal_path, exc)
     p = Path(output_dir) / "signals.json"
     if not p.exists():
         return {}
