@@ -4,129 +4,144 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>claudeTrade</title>
+<meta name="claude:search" content="Lokalny panel bota claudeTrade: sygnały LONG/SHORT z trendem, pozycje z dziennika, wyniki, newsy z weryfikacją źródeł i czat z botem. Ciemny, minimalistyczny dashboard tradingowy z wykresami świecowymi.">
 <style>
+  /* Minimalistyczny panel: bez ramek i kafelków, hierarchia z odstępów i typografii, kolor tylko tam, gdzie niesie informację */
   :root {
-    --bg: #0f1115; --panel: #171a21; --panel2: #1d212a; --line: #2a2f3a; --text: #e6e8ec; --muted: #8b93a3;
-    --long: #22c55e; --long-bg: rgba(34,197,94,.12); --short: #ef4444; --short-bg: rgba(239,68,68,.12);
-    --warn: #f59e0b; --info: #3b82f6; --accent: #d97757;
+    --bg: #0e1014; --panel: #14171d; --panel2: #1a1e25; --line: #20242c; --text: #e8eaee; --muted: #7d8595; --faint: #565d6b;
+    --long: #22c55e; --long-bg: rgba(34,197,94,.10); --short: #ef4444; --short-bg: rgba(239,68,68,.10);
+    --warn: #e0a43a; --accent: #d97757;
   }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
-  header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line);
-           position: sticky; top: 0; background: var(--bg); z-index: 5; flex-wrap: wrap; }
-  .logo { font-weight: 700; font-size: 18px; letter-spacing: .2px; }
+  * { box-sizing: border-box; min-width: 0; }
+  html { background: var(--bg); }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; overflow-x: clip; }
+  .wrap { max-width: 1440px; margin: 0 auto; padding: 0 clamp(16px, 3vw, 40px); }
+  header { display: flex; align-items: center; gap: 24px; padding: 22px 0 18px; flex-wrap: wrap; }
+  .logo { font-weight: 650; font-size: 20px; letter-spacing: -.01em; }
   .logo span { color: var(--accent); }
-  .pills { display: flex; gap: 8px; flex-wrap: wrap; }
-  .pill { background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; color: var(--muted); font-size: 12px; }
-  .pill b { color: var(--text); font-weight: 600; }
-  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--long); margin-right: 6px; }
+  .status { color: var(--muted); font-size: 13px; display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }
+  .status b { color: var(--text); font-weight: 500; }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--long); margin-right: 7px; vertical-align: 1px; }
   .dot.off { background: var(--short); }
-  .clock { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .indices { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; padding: 14px 20px 0; }
-  .idx { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .clock { margin-left: auto; color: var(--faint); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .indices { display: flex; gap: 8px 36px; flex-wrap: wrap; padding: 14px 0 26px; border-top: 1px solid var(--line); }
   .idx .n { color: var(--muted); font-size: 12px; }
-  .idx .p { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .idx .p { font-size: 18px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .idx .p span { font-size: 13px; margin-left: 6px; }
   .up { color: var(--long); } .down { color: var(--short); }
-  main { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(340px, 1fr); gap: 16px; padding: 16px 20px 24px; }
-  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
-  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; }
-  h2 { margin: 0 0 10px; font-size: 14px; font-weight: 600; display: flex; align-items: baseline; gap: 10px; }
-  h2 small { color: var(--muted); font-weight: 400; font-size: 12px; }
+  main { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(320px, 1fr); gap: 56px; padding-bottom: 32px; }
+  @media (max-width: 1100px) { main { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
+  section { margin-bottom: 40px; }
+  h2 { margin: 0 0 4px; font-size: 17px; font-weight: 600; letter-spacing: -.01em; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  h2 small { color: var(--muted); font-weight: 400; font-size: 13px; letter-spacing: 0; }
+  .sub { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+  .scroll { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-  th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
-  td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
-  tr.row { cursor: pointer; } tr.row:hover td { background: var(--panel2); }
-  tr.detail td { background: var(--panel2); color: var(--muted); font-size: 13px; }
+  th { text-align: left; color: var(--faint); font-weight: 500; font-size: 12px; padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  td { padding: 11px 10px 11px 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  tr.row { cursor: pointer; } tr.row:hover td { background: var(--panel); }
+  tr.row td:first-child { padding-left: 6px; } tr.row th:first-child { padding-left: 6px; }
+  tr.open td { border-bottom-color: transparent; background: var(--panel); }
+  tr.detail td { background: var(--panel); color: var(--muted); font-size: 13px; padding: 2px 14px 16px; }
   .num { text-align: right; }
-  .badge { display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; }
-  .LONG { color: var(--long); background: var(--long-bg); } .SHORT { color: var(--short); background: var(--short-bg); }
+  th:last-child, td:last-child { padding-left: 20px; }
+  .dir { font-size: 12px; font-weight: 600; letter-spacing: .02em; }
+  .dir.LONG { color: var(--long); } .dir.SHORT { color: var(--short); }
   .tk { font-weight: 600; white-space: nowrap; }
   td.num { white-space: nowrap; }
-  .bar { position: relative; height: 8px; width: 140px; background: var(--panel2); border-radius: 4px; overflow: hidden; }
-  .bar .mid { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--muted); opacity: .6; }
-  .bar .fill { position: absolute; top: 0; bottom: 0; }
-  .bar-lbl { display: flex; justify-content: space-between; width: 140px; font-size: 10px; color: var(--muted); }
-  .empty { color: var(--muted); padding: 10px 2px; }
-  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin-bottom: 10px; }
-  .stat { background: var(--panel2); border-radius: 8px; padding: 8px 10px; }
-  .stat .n { color: var(--muted); font-size: 12px; } .stat .v { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .filters { display: flex; gap: 6px; margin-left: auto; }
-  .filters button, .quick button { background: var(--panel2); color: var(--muted); border: 1px solid var(--line); border-radius: 6px;
-                                   padding: 3px 9px; font-size: 12px; cursor: pointer; }
-  .filters button.on { color: var(--text); border-color: var(--accent); }
-  .news { max-height: 560px; overflow-y: auto; margin: 0 -6px; padding: 0 6px; }
-  .item { border-bottom: 1px solid var(--line); padding: 9px 0; }
-  .item .top { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
-  .item .imp { font-weight: 700; color: var(--text); background: var(--panel2); border-radius: 5px; padding: 0 6px; }
-  .item .imp.hi { background: var(--accent); color: #fff; }
-  .item .txt { margin: 3px 0; }
-  .item .src { color: var(--muted); font-size: 12px; }
-  .ver { font-size: 12px; }
+  .chg { font-size: 12px; margin-left: 6px; }
+  .bar { position: relative; height: 4px; width: 96px; background: var(--panel2); border-radius: 2px; overflow: hidden; }
+  .bar .mid { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--faint); }
+  .bar .fill { position: absolute; top: 0; bottom: 0; border-radius: 2px; }
+  .empty { color: var(--muted); padding: 14px 0; }
+  .facts { display: flex; gap: 6px 22px; flex-wrap: wrap; color: var(--muted); margin-top: 4px; }
+  .facts b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
+  .stats { display: flex; gap: 12px 44px; flex-wrap: wrap; margin: 10px 0 14px; }
+  .stat .n { color: var(--muted); font-size: 12px; } .stat .v { font-size: 24px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tabs { display: flex; gap: 2px; margin-left: auto; }
+  .tabs button, .quick button { background: none; color: var(--muted); border: 0; border-radius: 6px; padding: 4px 9px; font: inherit; font-size: 13px; cursor: pointer; }
+  .tabs button:hover, .quick button:hover { color: var(--text); background: var(--panel); }
+  .tabs button.on { color: var(--text); background: var(--panel2); }
+  .news { max-height: 600px; overflow-y: auto; margin-right: -8px; padding-right: 8px; }
+  .item { padding: 12px 0; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: 0 10px; }
+  .item:last-child { border-bottom: 0; }
+  .imp-dot { width: 7px; height: 7px; border-radius: 50%; margin-top: 7px; background: var(--faint); }
+  .imp-dot.pos { background: var(--long); } .imp-dot.neg { background: var(--short); }
+  .item .txt { margin: 0 0 3px; }
+  .item .txt.hi { font-weight: 600; }
+  .item .meta { display: flex; gap: 4px 12px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+  .item .meta b { color: var(--text); font-weight: 500; }
   .ver.confirmed, .ver.agency { color: var(--long); } .ver.single { color: var(--warn); } .ver.rumor { color: var(--short); }
-  .alert-tag { color: var(--accent); font-weight: 600; }
-  .chat { display: flex; flex-direction: column; height: 460px; }
-  .msgs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 4px; }
-  .msg { white-space: pre-wrap; padding: 8px 11px; border-radius: 10px; max-width: 92%; }
-  .msg.me { align-self: flex-end; background: #3b2a24; border: 1px solid #5a3a2e; }
-  .msg.bot { align-self: flex-start; background: var(--panel2); border: 1px solid var(--line); }
-  .msg.wait { color: var(--muted); font-style: italic; }
-  .quick { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
-  form { display: flex; gap: 8px; }
-  input[type=text] { flex: 1; background: var(--panel2); border: 1px solid var(--line); color: var(--text); border-radius: 8px;
-                     padding: 9px 11px; font: inherit; }
-  input[type=text]:focus { outline: none; border-color: var(--accent); }
-  form button { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 0 16px; font-weight: 600; cursor: pointer; }
-  form button:disabled { opacity: .5; cursor: default; }
+  .alert-tag { color: var(--accent); }
+  .chat { display: flex; flex-direction: column; height: 380px; }
+  .msgs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 4px 4px 4px 0; }
+  .msg { white-space: pre-wrap; padding: 9px 12px; border-radius: 12px; max-width: 92%; }
+  .msg.me { align-self: flex-end; background: var(--panel2); }
+  .msg.bot { align-self: flex-start; background: none; padding-left: 0; }
+  .msg.wait { color: var(--muted); }
+  .quick { display: flex; gap: 2px; flex-wrap: wrap; margin: 8px 0 6px -9px; }
+  form { display: flex; gap: 8px; border-bottom: 1px solid var(--line); padding-bottom: 2px; }
+  form:focus-within { border-bottom-color: var(--accent); }
+  input[type=text] { flex: 1; background: none; border: 0; color: var(--text); padding: 10px 0; font: inherit; font-size: 15px; }
+  input[type=text]:focus { outline: none; }
+  form button { background: none; color: var(--accent); border: 0; padding: 0 4px; font: inherit; font-weight: 600; cursor: pointer; }
+  form button:disabled { opacity: .4; cursor: default; }
   .muted { color: var(--muted); }
-  .sent { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
-  .chartbox { margin-top: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; color: var(--text); }
-  .chart-head { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--muted); margin-bottom: 6px; flex-wrap: wrap; }
-  .chart-head .rng { display: flex; gap: 4px; margin-left: auto; }
-  .chart-head .rng button { background: var(--panel2); color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
-  .chart-head .rng button.on { color: var(--text); border-color: var(--accent); }
-  .lg { display: inline-flex; align-items: center; gap: 5px; }
-  .lg i { display: inline-block; width: 14px; height: 2px; border-radius: 1px; }
-  .lg i.dash { height: 0; border-top: 2px dashed; width: 14px; }
+  .chartbox { margin-top: 12px; color: var(--text); }
+  .chart-head { display: flex; align-items: center; gap: 8px 16px; font-size: 12px; color: var(--muted); margin-bottom: 8px; flex-wrap: wrap; }
+  .chart-head .rng { display: flex; gap: 2px; margin-left: auto; }
+  .chart-head .rng button { background: none; color: var(--muted); border: 0; border-radius: 6px; padding: 3px 8px; font: inherit; font-size: 12px; cursor: pointer; }
+  .chart-head .rng button:hover { color: var(--text); }
+  .chart-head .rng button.on { color: var(--text); background: var(--panel2); }
+  .chart-head .sep { width: 1px; height: 14px; background: var(--line); margin: 0 4px; }
+  .lg { display: inline-flex; align-items: center; gap: 5px; margin-right: 10px; }
+  .lg i { display: inline-block; width: 12px; height: 2px; border-radius: 1px; }
+  .lg i.dash { height: 0; border-top: 2px dashed; width: 12px; }
   .chart { position: relative; }
   .chart svg { display: block; width: 100%; }
-  .chart .tip { position: absolute; pointer-events: none; background: #0f1115ee; border: 1px solid var(--line); border-radius: 8px;
-                padding: 6px 9px; font-size: 12px; white-space: nowrap; display: none; font-variant-numeric: tabular-nums; z-index: 3; }
+  .chart .tip { position: absolute; pointer-events: none; background: #0e1014f2; border: 1px solid var(--line); border-radius: 8px;
+                padding: 7px 10px; font-size: 12px; white-space: nowrap; display: none; font-variant-numeric: tabular-nums; z-index: 3; }
   .chart .tip b { color: var(--text); }
-  .reg { font-size: 15px; cursor: help; }
-  .regbadge { color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 1px 8px; }
-  .chart .msg { color: var(--muted); padding: 30px 0; text-align: center; }
-  footer { color: var(--muted); font-size: 12px; padding: 0 20px 18px; }
+  .reg { font-size: 14px; cursor: help; margin-left: 4px; }
+  .regbadge { color: var(--text); }
+  .chart .msg { color: var(--muted); padding: 30px 0; text-align: center; max-width: none; }
+  details.legend { color: var(--faint); font-size: 12px; margin-top: 10px; }
+  details.legend summary { cursor: pointer; }
+  footer { color: var(--faint); font-size: 12px; padding: 8px 0 24px; border-top: 1px solid var(--line); }
 </style>
 </head>
 <body>
+<div class="wrap">
 <header>
   <div class="logo">claude<span>Trade</span></div>
-  <div class="pills" id="pills"></div>
+  <div class="status" id="pills"></div>
   <div class="clock" id="clock"></div>
 </header>
 <div class="indices" id="indices"></div>
 <main>
   <div>
     <section>
-      <h2>Sygnały z ostatniego skanu <small id="scanInfo"></small></h2>
-      <div class="sent">Trend: 🌤️ mocny wzrostowy · 🌥️ wzrostowy · 🌧️ spadkowy · ⛈️ mocny spadkowy · bez ikony = konsolidacja · kliknij spółkę → wykres</div>
-      <div class="sent" id="sentiment"></div>
+      <h2>Sygnały <small id="scanInfo"></small></h2>
+      <p class="sub" id="sentiment"></p>
       <div id="signals"></div>
+      <details class="legend"><summary>Co znaczą ikony?</summary>
+        🌤️ mocny trend wzrostowy · 🌥️ wzrostowy · 🌧️ spadkowy · ⛈️ mocny spadkowy · bez ikony = konsolidacja.
+        Kliknij spółkę, żeby zobaczyć wykres; pasek pokazuje drogę od SL (lewo) do TP (prawo).</details>
     </section>
     <section>
-      <h2>Pozycje z dziennika <small>cena na żywo vs SL / TP</small></h2>
+      <h2>Pozycje <small>z dziennika, cena na żywo</small></h2>
       <div id="positions"></div>
     </section>
     <section>
-      <h2>Wyniki sygnałów</h2>
+      <h2>Wyniki</h2>
       <div class="stats" id="stats"></div>
       <div id="closed"></div>
     </section>
   </div>
   <div>
     <section>
-      <h2>Newsy na żywo <small id="newsInfo"></small>
-        <span class="filters">
+      <h2>Newsy <small id="newsInfo"></small>
+        <span class="tabs filters">
           <button data-f="all" class="on">Wszystkie</button>
           <button data-f="alert">Alerty</button>
           <button data-f="ok">Potwierdzone</button>
@@ -135,12 +150,12 @@
       <div class="news" id="news"></div>
     </section>
     <section>
-      <h2>Zapytaj bota <small>jak w Telegramie</small></h2>
+      <h2>Zapytaj bota</h2>
       <div class="chat">
-        <div class="msgs" id="msgs"><div class="msg bot">Cześć! Zapytaj o spółkę albo rynek, np. „co sądzisz o orlenie?”.</div></div>
+        <div class="msgs" id="msgs"><div class="msg bot">Zapytaj o spółkę albo rynek, np. „co sądzisz o orlenie?”.</div></div>
         <div class="quick">
           <button>Co ciekawego dziś na GPW?</button>
-          <button>Co się dzieje na świecie i jak to wpływa na rynek?</button>
+          <button>Co się dzieje na świecie?</button>
           <button>Jak idą moje sygnały?</button>
           <button>nowa rozmowa</button>
         </div>
@@ -149,7 +164,8 @@
     </section>
   </div>
 </main>
-<footer>Ceny z Yahoo Finance (opóźnienie ok. 15 min). Panel odświeża się co 30 s. To nie jest porada inwestycyjna.</footer>
+<footer>Ceny z Yahoo Finance (opóźnienie ok. 15 min) · panel odświeża się co 30 s · to nie jest porada inwestycyjna</footer>
+</div>
 
 <script>
 const H = {"X-ClaudeTrade": "1"};
@@ -174,8 +190,7 @@ function ago(ts) {
   const h = Math.round(m / 60); return h < 24 ? h + " h temu" : Math.round(h / 24) + " d temu";
 }
 function bar(p) {
-  const wrap = el("div");
-  const b = el("div", {class: "bar"}, el("div", {class: "mid"}));
+  const b = el("div", {class: "bar", title: p === null || p === undefined ? "" : `${Math.round(p)}% drogi do ${p >= 0 ? "TP" : "SL"}`}, el("div", {class: "mid"}));
   if (p !== null && p !== undefined) {
     const v = Math.max(-100, Math.min(100, p));
     const f = el("div", {class: "fill"});
@@ -183,54 +198,63 @@ function bar(p) {
     if (v >= 0) { f.style.left = "50%"; f.style.width = (v / 2) + "%"; } else { f.style.right = "50%"; f.style.width = (-v / 2) + "%"; }
     b.append(f);
   }
-  wrap.append(b, el("div", {class: "bar-lbl"}, el("span", {}, "SL"), el("span", {}, p === null || p === undefined ? "" : Math.round(p) + "%"), el("span", {}, "TP")));
-  return wrap;
+  return b;
+}
+const live = x => [fmt(x.live), el("span", {class: "chg " + cls(x.change_pct)}, pct(x.change_pct))];
+const dir = d => el("span", {class: "dir " + d}, d);
+const fact = (n, v) => el("span", {}, n + " ", el("b", {}, v));
+function table(heads, numCols) {
+  const t = el("table");
+  t.append(el("tr", {}, ...heads.map((h, i) => el("th", {class: numCols.includes(i) ? "num" : ""}, h))));
+  return t;
 }
 
 function renderHeader(s) {
   const st = s.status, p = $("pills"); p.replaceChildren();
-  p.append(el("span", {class: "pill"}, el("span", {class: "dot"}), el("b", {}, "Bot działa"), " od " + ago(st.started).replace(" temu", "")));
-  p.append(el("span", {class: "pill"}, "Newsy: ", el("b", {}, st.last_news ? ago(st.last_news) : "start…"), " · co " + st.news_interval + " min"));
   const today = s.now.slice(0, 10);
-  p.append(el("span", {class: "pill"}, "Skan: ", el("b", {}, st.last_scan_day === today ? "dziś zrobiony" : "dziś o " + st.scan_time)));
-  p.append(el("span", {class: "pill"}, "Ceny: ", el("b", {}, st.prices_updated ? ago(st.prices_updated) : "pobieram…")));
+  p.append(el("span", {}, el("span", {class: "dot"}), el("b", {}, "działa"), " od " + ago(st.started).replace(" temu", "")),
+           el("span", {}, "newsy ", el("b", {}, st.last_news ? ago(st.last_news) : "start…")),
+           el("span", {}, "skan ", el("b", {}, st.last_scan_day === today ? "dziś zrobiony" : "dziś o " + st.scan_time)),
+           el("span", {}, "ceny ", el("b", {}, st.prices_updated ? ago(st.prices_updated) : "pobieram…")));
   const ix = $("indices"); ix.replaceChildren();
   for (const i of s.indices) {
     ix.append(el("div", {class: "idx"}, el("div", {class: "n"}, i.name),
-      el("div", {class: "p"}, fmt(i.price, i.price < 20 ? 4 : 2), " ", el("span", {class: cls(i.change_pct), style: "font-size:13px"}, pct(i.change_pct)))));
+      el("div", {class: "p"}, fmt(i.price, i.price < 20 ? 4 : 2), el("span", {class: cls(i.change_pct)}, pct(i.change_pct)))));
   }
 }
 
 function renderSignals(s) {
   const sc = s.scan;
-  $("scanInfo").textContent = sc.timestamp ? `${sc.timestamp} · przeskanowano ${sc.scanned}` : "jeszcze nie było skanu";
+  $("scanInfo").textContent = sc.timestamp ? `skan ${sc.timestamp} · ${sc.scanned} spółek` : "jeszcze nie było skanu";
   const se = sc.sentiment;
-  $("sentiment").textContent = se && se.summary ? `🌍 Nastroje rynkowe ${se.score > 0 ? "+" : ""}${Math.round(se.score)}: ${se.summary}` : "";
+  $("sentiment").textContent = se && se.summary ? `Nastroje ${se.score > 0 ? "+" : ""}${Math.round(se.score)}: ${se.summary}` : "";
+  $("sentiment").style.display = se && se.summary ? "" : "none";
   const box = $("signals"); box.replaceChildren();
   if (!sc.signals.length) { box.append(el("div", {class: "empty"}, "Brak sygnałów w ostatnim skanie.")); return; }
-  const t = el("table");
-  t.append(el("tr", {}, ...["Spółka", "", "Ocena", "Wejście", "Teraz", "SL", "TP", "Postęp", "Szt."].map((h, i) => el("th", {class: i > 1 && i < 7 || i === 8 ? "num" : ""}, h))));
+  const t = table(["Spółka", "", "Ocena", "Teraz", "SL", "TP", "Postęp"], [2, 3, 4, 5]);
   for (const x of sc.signals) {
     const r = el("tr", {class: "row"},
-      el("td", {class: "tk"}, x.ticker, " ", regIcon(x.regime)), el("td", {}, el("span", {class: "badge " + x.direction}, x.direction)),
-      el("td", {class: "num"}, Math.round(x.final_score)), el("td", {class: "num"}, fmt(x.price)),
-      el("td", {class: "num"}, fmt(x.live), " ", el("span", {class: cls(x.change_pct), style: "font-size:12px"}, pct(x.change_pct))),
-      el("td", {class: "num"}, fmt(x.stop_loss)), el("td", {class: "num"}, fmt(x.take_profit)),
-      el("td", {}, bar(x.progress)), el("td", {class: "num"}, fmt(x.position_size)));
-    const cell = el("td", {colspan: "9"}, (x.reasons || []).join(" · "), x.news_summary ? el("div", {}, "📰 " + x.news_summary) : null,
-        el("div", {}, `Ryzyko ~${fmt(x.risk_amount, 0)} PLN · RSI ${Math.round(x.rsi)}`));
+      el("td", {class: "tk"}, x.ticker, regIcon(x.regime)), el("td", {}, dir(x.direction)),
+      el("td", {class: "num"}, Math.round(x.final_score)), el("td", {class: "num"}, ...live(x)),
+      el("td", {class: "num muted"}, fmt(x.stop_loss)), el("td", {class: "num muted"}, fmt(x.take_profit)),
+      el("td", {}, bar(x.progress)));
+    const cell = el("td", {colspan: "7"},
+      el("div", {class: "facts"}, fact("wejście", fmt(x.price)), fact("ilość", fmt(x.position_size) + " szt."),
+         fact("ryzyko", "~" + fmt(x.risk_amount, 0) + " zł"), fact("RSI", Math.round(x.rsi))),
+      (x.reasons || []).length ? el("div", {style: "margin-top:6px"}, x.reasons.join(" · ")) : null,
+      x.news_summary ? el("div", {style: "margin-top:4px"}, "Newsy: " + x.news_summary) : null);
     const d = el("tr", {class: "detail", style: "display:none"}, cell);
     expandable(r, d, cell, "s:" + x.ticker, x.ticker, {entry: x.price, sl: x.stop_loss, tp: x.take_profit});
     t.append(r, d);
   }
-  box.append(t);
+  box.append(el("div", {class: "scroll"}, t));
 }
 
 // rozwinięte wiersze zostają rozwinięte po odświeżeniu panelu (co 30 s); wykres trzymany w pamięci
 const opened = new Map();
 function expandable(row, detail, cell, key, ticker, levels) {
   const show = () => {
-    detail.style.display = "";
+    detail.style.display = ""; row.classList.add("open");
     let ch = opened.get(key);
     if (!ch) { ch = chartBox(ticker, levels); opened.set(key, ch); }
     cell.append(ch);
@@ -238,79 +262,78 @@ function expandable(row, detail, cell, key, ticker, levels) {
   if (opened.has(key)) show();
   row.onclick = () => {
     if (detail.style.display === "none") show();
-    else { detail.style.display = "none"; opened.delete(key); }
+    else { detail.style.display = "none"; row.classList.remove("open"); opened.delete(key); }
   };
 }
 
 function renderPositions(s) {
   const box = $("positions"); box.replaceChildren();
   if (!s.positions.length) { box.append(el("div", {class: "empty"}, "Brak otwartych pozycji w dzienniku.")); return; }
-  const t = el("table");
-  t.append(el("tr", {}, ...["Spółka", "", "Status", "Wejście", "Teraz", "SL", "TP", "Wynik", "Postęp"].map((h, i) => el("th", {class: i > 2 && i < 8 ? "num" : ""}, h))));
+  const t = table(["Spółka", "", "Status", "Teraz", "Wynik", "Postęp"], [3, 4]);
   for (const x of s.positions) {
     const r = el("tr", {class: "row"},
-      el("td", {class: "tk"}, x.ticker, " ", regIcon(x.regime)), el("td", {}, el("span", {class: "badge " + x.direction}, x.direction)),
-      el("td", {class: "muted"}, x.status === "OCZEKUJE" ? "czeka na otwarcie" : `otwarta · ${x.sessions} ses.`),
-      el("td", {class: "num"}, fmt(x.entry)),
-      el("td", {class: "num"}, fmt(x.live), " ", el("span", {class: cls(x.change_pct), style: "font-size:12px"}, pct(x.change_pct))),
-      el("td", {class: "num"}, fmt(x.stop_loss)), el("td", {class: "num"}, fmt(x.take_profit)),
+      el("td", {class: "tk"}, x.ticker, regIcon(x.regime)), el("td", {}, dir(x.direction)),
+      el("td", {class: "muted"}, x.status === "OCZEKUJE" ? "czeka" : `${x.sessions} ses.`),
+      el("td", {class: "num"}, ...live(x)),
       el("td", {class: "num " + cls(x.r_now)}, x.r_now === null ? "–" : (x.r_now > 0 ? "+" : "") + fmt(x.r_now) + " R"),
       el("td", {}, bar(x.progress)));
-    const cell = el("td", {colspan: "9"}, `Sygnał z ${x.signal_date}`);
+    const cell = el("td", {colspan: "6"},
+      el("div", {class: "facts"}, fact("sygnał", x.signal_date), fact("wejście", fmt(x.entry)),
+         fact("SL", fmt(x.stop_loss)), fact("TP", fmt(x.take_profit))));
     const d = el("tr", {class: "detail", style: "display:none"}, cell);
     expandable(r, d, cell, "p:" + x.ticker, x.ticker, {entry: x.entry, sl: x.stop_loss, tp: x.take_profit});
     t.append(r, d);
   }
-  box.append(t);
+  box.append(el("div", {class: "scroll"}, t));
 }
 
 function renderStats(s) {
   const st = s.stats || {}, box = $("stats"); box.replaceChildren();
   const pln = st.suma_R !== undefined ? st.suma_R * s.account_size * s.risk_pct / 100 : null;
-  const tiles = [["Skuteczność", st.win_rate !== undefined ? fmt(st.win_rate, 0) + "%" : "–"],
-                 ["Średnio", st.sredni_R !== undefined ? fmt(st.sredni_R) + " R" : "–"],
-                 ["Razem", pln !== null ? (pln >= 0 ? "+" : "") + fmt(pln, 0) + " zł" : "–"],
-                 ["Zamknięte", st.zamkniete ?? 0], ["Otwarte / czeka", `${st.otwarte ?? 0} / ${st.oczekujace ?? 0}`]];
-  for (const [n, v] of tiles) box.append(el("div", {class: "stat"}, el("div", {class: "n"}, n), el("div", {class: "v"}, v)));
+  const tiles = [["Skuteczność", st.win_rate !== undefined ? fmt(st.win_rate, 0) + "%" : "–", ""],
+                 ["Średnio na transakcję", st.sredni_R !== undefined ? fmt(st.sredni_R) + " R" : "–", cls(st.sredni_R)],
+                 ["Razem", pln !== null ? (pln >= 0 ? "+" : "") + fmt(pln, 0) + " zł" : "–", cls(pln)],
+                 ["Zamknięte", st.zamkniete ?? 0, ""], ["Otwarte / czeka", `${st.otwarte ?? 0} / ${st.oczekujace ?? 0}`, ""]];
+  for (const [n, v, c] of tiles) box.append(el("div", {class: "stat"}, el("div", {class: "n"}, n), el("div", {class: "v " + c}, v)));
   const c = $("closed"); c.replaceChildren();
   if (!s.closed.length) { c.append(el("div", {class: "empty"}, "Jeszcze żadna pozycja się nie zamknęła.")); return; }
-  const t = el("table");
-  t.append(el("tr", {}, ...["Zamknięta", "Spółka", "", "Jak", "Wynik"].map((h, i) => el("th", {class: i === 4 ? "num" : ""}, h))));
-  const how = {TP: "🎯 take profit", SL: "🛑 stop loss", CZAS: "⏱ limit czasu"};
+  const t = table(["Zamknięta", "Spółka", "", "Jak", "Wynik"], [4]);
+  const how = {TP: "take profit", SL: "stop loss", CZAS: "limit czasu"};
   for (const x of s.closed) {
     t.append(el("tr", {}, el("td", {class: "muted"}, x.exit_date), el("td", {class: "tk"}, x.ticker),
-      el("td", {}, el("span", {class: "badge " + x.direction}, x.direction)), el("td", {}, how[x.status] || x.status),
+      el("td", {}, dir(x.direction)), el("td", {class: "muted"}, how[x.status] || x.status),
       el("td", {class: "num " + cls(x.r)}, x.r === null ? "–" : (x.r > 0 ? "+" : "") + fmt(x.r) + " R")));
   }
-  c.append(t);
+  c.append(el("div", {class: "scroll"}, t));
 }
 
-const VER = {confirmed: "✅ potwierdzone", agency: "🟦 wiarygodne źródło", single: "⚠️ 1 źródło", rumor: "🚫 plotka"};
+const VER = {confirmed: "potwierdzone", agency: "wiarygodne źródło", single: "1 źródło", rumor: "plotka"};
 function renderNews(s) {
   let items = s.news;
   if (newsFilter === "alert") items = items.filter(n => n.alert);
   if (newsFilter === "ok") items = items.filter(n => n.status === "confirmed" || n.status === "agency");
-  $("newsInfo").textContent = `${s.news.length} ocenionych`;
+  $("newsInfo").textContent = `${s.news.length}`;
   const box = $("news"); box.replaceChildren();
   if (!items.length) { box.append(el("div", {class: "empty"}, s.news.length ? "Nic w tym filtrze." : "Pierwsze newsy pojawią się po ok. 5–10 minutach.")); return; }
   for (const n of items.slice(0, 60)) {
-    const icon = n.impact >= 25 ? "🟢" : n.impact <= -25 ? "🔴" : "⚪";
+    const tone = n.impact >= 25 ? " pos" : n.impact <= -25 ? " neg" : "";
     const srcs = [...new Set((n.sources && n.sources.length ? n.sources : [n.source]))];
-    box.append(el("div", {class: "item"},
-      el("div", {class: "top"}, icon, el("span", {class: "imp" + (n.importance >= 65 ? " hi" : "")}, Math.round(n.importance)),
-        n.tickers && n.tickers.length ? el("b", {}, n.tickers.join(", ")) : el("span", {}, "cały rynek"),
-        n.status ? el("span", {class: "ver " + n.status}, VER[n.status] || n.status) : null,
-        n.alert ? el("span", {class: "alert-tag"}, "● wysłany alert") : null,
-        el("span", {style: "margin-left:auto"}, ago(n.published))),
-      el("div", {class: "txt"}, n.summary || n.title),
-      el("div", {class: "src"}, srcs.join(", ") + (n.summary ? " — " + n.title : ""))));
+    box.append(el("div", {class: "item", title: (n.summary ? n.title + "\n" : "") + "Ważność " + Math.round(n.importance) + "/100"},
+      el("div", {class: "imp-dot" + tone}),
+      el("div", {},
+        el("div", {class: "txt" + (n.importance >= 65 ? " hi" : "")}, n.summary || n.title),
+        el("div", {class: "meta"},
+          el("b", {}, n.tickers && n.tickers.length ? n.tickers.join(", ") : "rynek"),
+          el("span", {}, ago(n.published)),
+          n.status ? el("span", {class: "ver " + n.status}, VER[n.status] || n.status) : null,
+          n.alert ? el("span", {class: "alert-tag"}, "alert wysłany") : null,
+          el("span", {}, srcs.join(", "))))));
   }
 }
 
-
 // ------------------------------------------------------------------ wykres świecowy
 const C = {up: "#22c55e", down: "#ef4444", ema50: "#338ced", ema200: "#d28e05", tenkan: "#e24d8b", kijun: "#9887ef",
-           grid: "#2a2f3a", axis: "#8b93a3", entry: "#c9ced8"};
+           grid: "#1d2129", axis: "#7d8595", entry: "#c9ced8"};
 const REG = {2: ["🌤️", "mocny trend wzrostowy"], 1: ["🌥️", "trend wzrostowy"], 0: ["", "konsolidacja"],
              "-1": ["🌧️", "trend spadkowy"], "-2": ["⛈️", "mocny trend spadkowy"]};
 function regIcon(r) {
@@ -329,21 +352,21 @@ function volFmt(v) { return v >= 1e9 ? fmt(v / 1e9, 1) + " mld" : v >= 1e6 ? fmt
 function chartBox(ticker, levels) {
   const box = el("div", {class: "chartbox"});
   const rngWrap = el("span", {class: "rng"});
-  const legend = el("span", {}, el("span", {class: "lg"}, el("i", {style: "background:" + C.ema50}), "EMA 50"), "  ",
+  const legend = el("span", {}, el("span", {class: "lg"}, el("i", {style: "background:" + C.ema50}), "EMA 50"),
                     el("span", {class: "lg"}, el("i", {style: "background:" + C.ema200}), "EMA 200"));
-  if (levels) legend.append("  ", el("span", {class: "lg"}, el("i", {class: "dash", style: "border-color:" + C.entry}), "wejście"), "  ",
-                            el("span", {class: "lg"}, el("i", {class: "dash", style: "border-color:" + C.down}), "SL"), "  ",
+  if (levels) legend.append(el("span", {class: "lg"}, el("i", {class: "dash", style: "border-color:" + C.entry}), "wejście"),
+                            el("span", {class: "lg"}, el("i", {class: "dash", style: "border-color:" + C.down}), "SL"),
                             el("span", {class: "lg"}, el("i", {class: "dash", style: "border-color:" + C.up}), "TP"));
-  const area = el("div", {class: "chart"}, el("div", {class: "msg"}, "⏳ Ładuję wykres…"));
+  const area = el("div", {class: "chart"}, el("div", {class: "msg"}, "Ładuję wykres…"));
   const regBadge = el("span", {class: "regbadge", style: "display:none"});
   const ichiLegend = el("span", {style: "display:none"},
-    el("span", {class: "lg"}, el("i", {style: "background:" + C.tenkan}), "Tenkan"), "  ",
-    el("span", {class: "lg"}, el("i", {style: "background:" + C.kijun}), "Kijun"), "  ",
+    el("span", {class: "lg"}, el("i", {style: "background:" + C.tenkan}), "Tenkan"),
+    el("span", {class: "lg"}, el("i", {style: "background:" + C.kijun}), "Kijun"),
     el("span", {class: "lg"}, el("i", {style: "height:8px;background:linear-gradient(90deg,#22c55e55,#ef444455)"}), "chmura"));
   const ichiBtn = el("button", {title: "Pokaż / ukryj Ichimoku"}, "Ichimoku");
   let showIchi = null, lastData = null;  // null = automatycznie: tylko gdy jest trend
   ichiBtn.onclick = ev => { ev.stopPropagation(); showIchi = !(showIchi ?? (lastData && lastData.regime !== 0)); render(); };
-  box.append(el("div", {class: "chart-head"}, el("b", {style: "color:var(--text)"}, ticker + " · świece dzienne"), regBadge, legend, ichiLegend, rngWrap), area);
+  box.append(el("div", {class: "chart-head"}, regBadge, legend, ichiLegend, rngWrap), area);
   let current = "6m";
   function render() {
     if (!lastData) return;
@@ -356,7 +379,7 @@ function chartBox(ticker, levels) {
     b.onclick = ev => { ev.stopPropagation(); rngWrap.querySelectorAll("button").forEach(x => x.classList.remove("on")); b.classList.add("on"); load(k); };
     rngWrap.append(b);
   }
-  rngWrap.prepend(ichiBtn);
+  rngWrap.prepend(ichiBtn, el("span", {class: "sep"}));
   async function load(rng) {
     try {
       const r = await fetch(`/api/chart?t=${encodeURIComponent(ticker)}&range=${rng}`, {headers: H});
@@ -364,9 +387,9 @@ function chartBox(ticker, levels) {
       if (d.error || !d.rows || !d.rows.length) { area.replaceChildren(el("div", {class: "msg"}, d.error || "Brak danych.")); return; }
       lastData = d;
       regBadge.style.display = "";
-      regBadge.textContent = d.regime ? `${REG[d.regime][0]} ${REG[d.regime][1]}` : "↔ konsolidacja – Ichimoku ukryte (przycisk Ichimoku pokaże)";
+      regBadge.textContent = d.regime ? `${REG[d.regime][0]} ${REG[d.regime][1]}` : "konsolidacja";
       render();
-    } catch (e) { area.replaceChildren(el("div", {class: "msg"}, "⚠️ Nie udało się pobrać wykresu.")); }
+    } catch (e) { area.replaceChildren(el("div", {class: "msg"}, "Nie udało się pobrać wykresu.")); }
   }
   load(current);
   box.onclick = ev => ev.stopPropagation();
@@ -440,7 +463,7 @@ function drawChart(area, rows, levels, future) {
     for (const [v, col, name] of [[levels.entry, C.entry, "wejście"], [levels.sl, C.down, "SL"], [levels.tp, C.up, "TP"]]) {
       if (!v) continue;
       svg.append(sv("line", {x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: col, "stroke-width": 1.5, "stroke-dasharray": "5 4"}));
-      svg.append(sv("rect", {x: W - R + 2, y: y(v) - 9, width: R - 4, height: 18, rx: 4, fill: "#0f1115", stroke: col}));
+      svg.append(sv("rect", {x: W - R + 2, y: y(v) - 9, width: R - 4, height: 18, rx: 4, fill: "#0e1014", stroke: col}));
       const t = sv("text", {x: W - R + 6, y: y(v) + 4, fill: "#e6e8ec", "font-size": 11}); t.textContent = name === "wejście" ? fmt(v) : name + " " + fmt(v); svg.append(t);
     }
   }
@@ -477,7 +500,7 @@ async function refresh() {
     const s = await r.json(); lastState = s;
     renderHeader(s); renderSignals(s); renderPositions(s); renderStats(s); renderNews(s);
   } catch (e) {
-    $("pills").replaceChildren(el("span", {class: "pill"}, el("span", {class: "dot off"}), el("b", {}, "Bot nie odpowiada"), " – uruchom start_bot"));
+    $("pills").replaceChildren(el("span", {}, el("span", {class: "dot off"}), el("b", {}, "bot nie odpowiada"), " · uruchom start_bot"));
   }
 }
 
@@ -490,7 +513,7 @@ async function ask(text) {
   text = text.trim(); if (!text) return;
   const msgs = $("msgs"), btn = document.querySelector("#ask button");
   msgs.append(el("div", {class: "msg me"}, text));
-  const wait = el("div", {class: "msg bot wait"}, "⏳ Myślę… (analiza może potrwać do minuty, skan rynku 1–3 min)");
+  const wait = el("div", {class: "msg bot wait"}, "Myślę… (analiza do minuty, skan rynku 1–3 min)");
   msgs.append(wait); msgs.scrollTop = msgs.scrollHeight; btn.disabled = true;
   try {
     const r = await fetch("/api/chat", {method: "POST", headers: {...H, "Content-Type": "application/json"}, body: JSON.stringify({text})});
@@ -501,7 +524,7 @@ async function ask(text) {
 $("ask").onsubmit = e => { e.preventDefault(); const q = $("q"); ask(q.value); q.value = ""; };
 document.querySelectorAll(".quick button").forEach(b => b.onclick = () => ask(b.textContent));
 
-setInterval(() => $("clock").textContent = new Date().toLocaleString("pl-PL"), 1000);
+setInterval(() => $("clock").textContent = new Date().toLocaleString("pl-PL", {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}), 1000);
 refresh(); setInterval(refresh, 30000);
 </script>
 </body>
