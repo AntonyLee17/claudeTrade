@@ -68,7 +68,7 @@ Skróty (działają też bez Claude):
 /rynek pl - przeskanuj cały rynek: us, us_full, pl, de
 /newsy TSLA - najnowsze newsy o spółce z oceną
 /wyniki - dziennik: ile zarobiły wysłane sygnały
-/porownanie 5y - test: czy filtr trendu i Ichimoku poprawiają wyniki
+/porownanie 5y - test na historii: filtr trendu, Ichimoku, trailing stop, wyjście przy zepsutej tezie
 /nowa - zacznij rozmowę od nowa
 /model - model uczenia maszynowego: jak sprawdza się na teście
 /trenuj - wytrenuj model ML od nowa (kilka minut)
@@ -314,7 +314,7 @@ def handle(text: str, cfg: Settings, analyst, reply, chat=None) -> None:
         if not re.fullmatch(r"\d{1,2}y", period):
             reply("Podaj okres w latach, np. /porownanie 5y")
             return
-        reply(f"⏳ Porównuję strategie na danych z {period} (obecna / tylko w trendzie / trend + Ichimoku). "
+        reply(f"⏳ Porównuję strategie na danych z {period} (obecna, filtr trendu, Ichimoku, trailing stop, wyjście przy zepsutej tezie). "
               "To potrwa kilka minut - w tym czasie nie odpowiadam na inne wiadomości.")
         reply(compare_strategies(cfg, period))
         return

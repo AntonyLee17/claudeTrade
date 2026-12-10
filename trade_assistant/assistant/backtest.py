@@ -35,29 +35,61 @@ class Trade:
     reason: str
 
 
-def simulate_exit(o, h, l, c, i: int, s: int, risk: float, reward_risk: float, max_hold: int,
-                  cost_pct: float) -> tuple[float, str, int, float, float]:
-    """Wejście po otwarciu świecy i+1, wyjście na SL / TP / po max_hold świecach.
-    Zwraca (cena wyjścia, powód, indeks świecy wyjścia, wynik w R, wynik w %). Używane też przez ml.py."""
+def exit_path(o, h, l, c, start: int, s: int, entry: float, sl: float, tp: float | None, risk: float,
+              max_hold: int, atr=None, regime=None, trail_atr: float = 0.0, thesis: bool = False):
+    """Wspólna logika wyjścia (backtest, dane do ML, dziennik). Pozycja otwarta na świecy `start` po cenie entry.
+
+    - Stop Loss: luka poza stop = realizacja po otwarciu. Jeśli w jednej świecy padłby i stop, i TP - liczymy stop.
+    - trail_atr > 0: brak stałego TP; stop podąża za ceną (najlepsza cena od wejścia - trail_atr x ATR),
+      a po zysku +1R nie spada poniżej ceny wejścia. Stop tylko się zacieśnia.
+    - thesis: gdy reżim trendu odwróci się przeciw pozycji (zamknięcie świecy), wyjście na otwarciu następnej sesji.
+    Zwraca (cena wyjścia | None, powód, indeks świecy, aktualny stop). None = pozycja nadal otwarta
+    (powód "open" albo "TEZA_JUTRO" - teza zepsuta, wyjście na najbliższym otwarciu)."""
     n = len(c)
+    stop, best = sl, entry
+    last = min(start + max_hold, n)
+    for j in range(start, last):
+        if (l[j] <= stop) if s > 0 else (h[j] >= stop):
+            price = min(o[j], stop) if s > 0 else max(o[j], stop)
+            return float(price), ("SL" if stop == sl else "TRAIL"), j, stop
+        if tp is not None and ((h[j] >= tp) if s > 0 else (l[j] <= tp)):
+            return float(max(o[j], tp) if s > 0 else min(o[j], tp)), "TP", j, stop
+        if thesis and regime is not None and not np.isnan(regime[j]) and regime[j] * s < 0:
+            if j + 1 < n:
+                return float(o[j + 1]), "TEZA", j + 1, stop
+            return None, "TEZA_JUTRO", j, stop
+        if trail_atr and atr is not None and not np.isnan(atr[j]):
+            best = max(best, h[j]) if s > 0 else min(best, l[j])
+            cand = best - s * trail_atr * atr[j]
+            if s * (best - entry) >= risk:  # po +1R stop co najmniej na cenie wejścia
+                cand = max(cand, entry) if s > 0 else min(cand, entry)
+            stop = max(stop, cand) if s > 0 else min(stop, cand)
+    if last - start >= max_hold:
+        return float(c[last - 1]), "CZAS", last - 1, stop
+    return None, "open", last - 1, stop
+
+
+def exit_params(cfg: Settings) -> dict:
+    """Parametry wyjścia z ustawień: tryb stałego TP albo trailing stop, opcjonalnie wyjście przy zepsutej tezie."""
+    trail = cfg.exit_mode == "trail"
+    return {"trail_atr": cfg.trail_atr if trail else 0.0, "thesis": cfg.thesis_exit,
+            "max_hold": cfg.trail_max_hold if trail else cfg.journal_max_hold, "use_tp": not trail}
+
+
+def simulate_exit(o, h, l, c, i: int, s: int, risk: float, reward_risk: float, max_hold: int,
+                  cost_pct: float, atr=None, regime=None, trail_atr: float = 0.0,
+                  thesis: bool = False) -> tuple[float, str, int, float, float]:
+    """Wejście po otwarciu świecy i+1. Zwraca (cena wyjścia, powód, indeks świecy wyjścia, wynik w R, wynik w %).
+    Koniec danych przed wyjściem = wyjście po ostatnim zamknięciu. Używane też przez ml.py."""
     entry = o[i + 1]
     sl = entry - s * risk
-    tp = entry + s * risk * reward_risk
-    exit_price, reason, j = None, "czas", i + 1
-    for j in range(i + 1, min(i + 1 + max_hold, n)):
-        hit_sl = l[j] <= sl if s > 0 else h[j] >= sl
-        hit_tp = h[j] >= tp if s > 0 else l[j] <= tp
-        if hit_sl:  # luka cenowa poza SL => realizacja po otwarciu
-            exit_price, reason = (min(o[j], sl) if s > 0 else max(o[j], sl)), "SL"
-            break
-        if hit_tp:
-            exit_price, reason = (max(o[j], tp) if s > 0 else min(o[j], tp)), "TP"
-            break
-    if exit_price is None:
-        exit_price = c[j]
-    pct = s * (exit_price - entry) / entry * 100 - cost_pct
-    r_mult = (s * (exit_price - entry) - entry * cost_pct / 100) / risk
-    return float(exit_price), reason, j, float(r_mult), float(pct)
+    tp = None if trail_atr else entry + s * risk * reward_risk
+    price, reason, j, _ = exit_path(o, h, l, c, i + 1, s, entry, sl, tp, risk, max_hold, atr, regime, trail_atr, thesis)
+    if price is None:
+        price, reason, j = float(c[min(j, len(c) - 1)]), "czas", min(j, len(c) - 1)
+    pct = s * (price - entry) / entry * 100 - cost_pct
+    r_mult = (s * (price - entry) - entry * cost_pct / 100) / risk
+    return float(price), reason.lower() if reason == "CZAS" else reason, j, float(r_mult), float(pct)
 
 
 def backtest_ticker(ticker: str, df: pd.DataFrame, cfg: Settings, bench_ret60: pd.Series | None = None,
@@ -67,7 +99,7 @@ def backtest_ticker(ticker: str, df: pd.DataFrame, cfg: Settings, bench_ret60: p
     use_ichimoku = cfg.ichimoku_score if use_ichimoku is None else use_ichimoku
     trend_filter = cfg.trend_filter if trend_filter is None else trend_filter
     d = score_frame(df, bench_ret60, use_ichimoku)
-    reg = d["regime"].to_numpy()
+    reg = d["regime"].to_numpy(dtype=float)
     o, h, l, c = (d[k].to_numpy() for k in ("Open", "High", "Low", "Close"))
     score, ema200, atr = d["score"].to_numpy(), d["ema200"].to_numpy(), d["atr"].to_numpy()
     turnover = d["turnover20"].to_numpy()
@@ -78,6 +110,8 @@ def backtest_ticker(ticker: str, df: pd.DataFrame, cfg: Settings, bench_ret60: p
         long_ok = mk["long_ok"].fillna(True).to_numpy(dtype=bool)
         short_ok = mk["short_ok"].fillna(True).to_numpy(dtype=bool)
     idx = d.index
+    ep = exit_params(cfg)
+    hold = ep["max_hold"] if ep["trail_atr"] else max_hold
     trades: list[Trade] = []
     i, n = 0, len(d)
     while i < n - 1:
@@ -95,7 +129,8 @@ def backtest_ticker(ticker: str, df: pd.DataFrame, cfg: Settings, bench_ret60: p
             continue
         s = 1 if direction == "LONG" else -1
         exit_price, reason, j, r_mult, pct = simulate_exit(o, h, l, c, i, s, atr[i] * cfg.atr_stop_mult,
-                                                           cfg.reward_risk, max_hold, cost_pct)
+                                                           cfg.reward_risk, hold, cost_pct, atr, reg,
+                                                           ep["trail_atr"], ep["thesis"])
         trades.append(Trade(ticker, direction, str(idx[i + 1].date()), str(idx[j].date()),
                             round(o[i + 1], 2), round(exit_price, 2), round(r_mult, 2), round(pct, 2), reason))
         i = j + 1
@@ -133,11 +168,29 @@ VARIANTS = [
     ("Tylko w trendzie", False, True),
     ("Trend + Ichimoku", True, True),
     ("Ichimoku bez filtra", True, False),
+    ("Trailing stop", False, False),
+    ("Wyjście przy zepsutej tezie", False, False),
+    ("Trailing + teza", False, False),
+    ("Stały TP bez tezy", False, False),
 ]
+# warianty wyjścia z pozycji: zmienione ustawienia względem obecnych
+EXIT_VARIANTS = {
+    "Trailing stop": {"exit_mode": "trail", "thesis_exit": False},
+    "Wyjście przy zepsutej tezie": {"exit_mode": "fixed", "thesis_exit": True},
+    "Trailing + teza": {"exit_mode": "trail", "thesis_exit": True},
+    "Stały TP bez tezy": {"exit_mode": "fixed", "thesis_exit": False},
+}
+FLAGS = {"Tylko w trendzie": "TREND_FILTER=true",
+         "Trend + Ichimoku": "TREND_FILTER=true i ICHIMOKU_SCORE=true",
+         "Ichimoku bez filtra": "ICHIMOKU_SCORE=true",
+         "Trailing stop": "EXIT_MODE=trail i THESIS_EXIT=false",
+         "Wyjście przy zepsutej tezie": "EXIT_MODE=fixed i THESIS_EXIT=true",
+         "Trailing + teza": "EXIT_MODE=trail i THESIS_EXIT=true",
+         "Stały TP bez tezy": "EXIT_MODE=fixed i THESIS_EXIT=false"}
 
 
 def compare_variants(frames: dict[str, pd.DataFrame], universe: dict[str, str], benches: dict[str, str],
-                     cfg: Settings) -> dict[str, dict]:
+                     cfg: Settings, names: list[str] | None = None) -> dict[str, dict]:
     """Ta sama historia, cztery warianty. Każdy wynik ma też podział na pierwszą i drugą połowę okresu,
     żeby było widać, czy przewaga jest stała, czy przypadkowa."""
     bench_ret = {}
@@ -150,7 +203,11 @@ def compare_variants(frames: dict[str, pd.DataFrame], universe: dict[str, str], 
     markets = {m: riskguard.market_trend(frames[b]["Close"]) for m, b in benches.items() if b in frames}
     loose = dataclasses.replace(cfg, signal_threshold=55, min_adx=0, max_stop_pct=1e9, market_filter=False)
     for name, ichi, trend in VARIANTS:
+        if names is not None and name not in names and name != "Obecna strategia":
+            continue
         c = loose if name == "Poprzednie luźne zasady" else cfg
+        if name in EXIT_VARIANTS:
+            c = dataclasses.replace(cfg, **EXIT_VARIANTS[name])
         trades: list[Trade] = []
         for t, m in universe.items():
             if t in frames and len(frames[t]) >= 260:
@@ -187,9 +244,7 @@ def format_comparison(res: dict[str, dict], period: str, n_tickers: int) -> str:
         lines.append("⚠️ Na tych danych luźniejsze zasady wypadły lepiej. Jeśli chcesz do nich wrócić, dopisz w .env: "
                      "SIGNAL_THRESHOLD=55, MIN_ADX=0, MAX_STOP_PCT=100, MARKET_FILTER=false.")
     elif best and best != "Obecna strategia":
-        flags = {"Tylko w trendzie": "TREND_FILTER=true",
-                 "Trend + Ichimoku": "TREND_FILTER=true i ICHIMOKU_SCORE=true",
-                 "Ichimoku bez filtra": "ICHIMOKU_SCORE=true"}[best]
+        flags = FLAGS[best]
         lines.append(f"✅ Lepszy wariant: {best} (średni wynik wyższy o "
                      f"{res[best]['sredni_R'] - base.get('sredni_R', 0):+.3f} R, przewaga w obu połowach okresu).")
         lines.append(f"Aby włączyć: dopisz w .env {flags} i uruchom bota ponownie.")
@@ -218,3 +273,16 @@ def verdict(res: dict[str, dict], min_gain_r: float = 0.03, min_trades: int = 30
         if gain >= min_gain_r and halves_ok and dd_ok and gain > best_gain:
             best, best_gain = name, gain
     return best
+
+
+def choose_exit(frames: dict[str, pd.DataFrame], universe: dict[str, str], benches: dict[str, str],
+                cfg: Settings) -> tuple[dict | None, str]:
+    """Automatyczny wybór sposobu wyjścia: obecny vs trailing / teza / oba, na tej samej historii.
+    Zmiana tylko, gdy wariant jest lepszy w CAŁYM okresie i w OBU połowach (verdict). Zwraca (ustawienia | None, opis)."""
+    res = compare_variants(frames, universe, benches, cfg, names=list(EXIT_VARIANTS))
+    best = verdict(res)
+    base = res.get("Obecna strategia", {})
+    if best is None:
+        return None, f"wyjście bez zmian (żaden wariant nie był stabilnie lepszy od obecnego {base.get('sredni_R', 0):+.3f} R)"
+    gain = res[best]["sredni_R"] - base.get("sredni_R", 0)
+    return dict(EXIT_VARIANTS[best]), f"sposób wyjścia: {best} ({gain:+.3f} R na transakcję, przewaga w obu połowach historii)"

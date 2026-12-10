@@ -23,11 +23,14 @@ def format_signal(s: Signal) -> str:
     rr = abs(s.take_profit - s.price) / max(abs(s.price - s.stop_loss), 1e-9)
     lines = [
         f"{ICON[s.direction]} {s.direction} {s.ticker} {REGIME_ICON.get(s.regime, '')} | pewność {abs(s.final_score):.0f}/100",
-        f"   Cena {s.price} {cur} | SL {s.stop_loss} | TP {s.take_profit} | R:R 1:{rr:.1f}",
+        f"   Cena {s.price} {cur} | SL {s.stop_loss} | TP {s.take_profit} | R:R 1:{rr:.1f}" if "TP" not in s.exit_plan
+        else f"   Cena {s.price} {cur} | SL {s.stop_loss} | cel orientacyjny {s.take_profit} (bez zlecenia TP)",
         f"   Pozycja: {s.position_size} szt. (ryzyko ~{s.risk_amount:.0f} PLN) | RSI {s.rsi} | ADX {s.adx}",
     ]
     if s.regime:
         lines.append(f"   Trend: {regime_label(s.regime)}")
+    if s.exit_plan:
+        lines.append("   Wyjście: " + s.exit_plan)
     if s.reasons:
         lines.append("   Dlaczego: " + "; ".join(s.reasons))
     if s.news_summary:

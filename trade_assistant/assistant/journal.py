@@ -26,7 +26,7 @@ from .signals import Signal
 log = logging.getLogger(__name__)
 
 OPEN_STATES = ("OCZEKUJE", "OTWARTA")
-CLOSED_LABEL = {"TP": "✅ TP", "SL": "❌ SL", "CZAS": "⏱ czas"}
+CLOSED_LABEL = {"TP": "✅ TP", "SL": "❌ SL", "CZAS": "⏱ czas", "TRAIL": "🔁 trailing stop", "TEZA": "🧭 teza zepsuta"}
 
 
 @dataclass
@@ -56,6 +56,8 @@ class Entry:
     regime: int = 0
     market_ok: bool = True
     features: str = ""  # JSON z cechami sygnału - z nich uczy się model ML
+    current_stop: float | None = None  # aktualny stop (trailing) - tyle ustaw w XTB
+    note: str = ""  # TEZA_JUTRO = trend odwrócił się przeciw pozycji, wyjście na najbliższym otwarciu
 
     @property
     def stop_pct(self) -> float:
@@ -77,9 +79,11 @@ class Entry:
 
 
 class Journal:
-    def __init__(self, path: str | Path, max_hold: int = 20, cost_pct: float = 0.2):
+    def __init__(self, path: str | Path, max_hold: int = 20, cost_pct: float = 0.2, exit_mode: str = "fixed",
+                 trail_atr: float = 3.0, thesis_exit: bool = False, trail_max_hold: int = 60):
         self.path = Path(path)
         self.max_hold = max_hold
+        self.exit_mode, self.trail_atr, self.thesis_exit, self.trail_max_hold = exit_mode, trail_atr, thesis_exit, trail_max_hold
         self.cost_pct = cost_pct
         self.entries: list[Entry] = []
         if self.path.exists():
@@ -96,6 +100,7 @@ class Journal:
             clean["sessions"] = int(clean.get("sessions") or 0)
             clean["code"] = clean.get("code") or ""
             clean["features"] = clean.get("features") or ""
+            clean["note"] = clean.get("note") or ""
             clean["regime"] = int(clean.get("regime") or 0)
             mo = clean.get("market_ok")
             clean["market_ok"] = mo is None or str(mo).lower() in ("true", "1", "1.0")
@@ -145,33 +150,38 @@ class Journal:
         return closed
 
     def _evaluate(self, e: Entry, df: pd.DataFrame) -> bool:
+        from .backtest import exit_path
+        from .indicators import add_indicators
+
         idx = pd.to_datetime(df.index)
         if getattr(idx, "tz", None) is not None:
             idx = idx.tz_localize(None)
-        after = df[idx.normalize() > pd.Timestamp(e.signal_date)]
-        if after.empty:
+        after_mask = np.asarray(idx.normalize() > pd.Timestamp(e.signal_date))
+        if not after_mask.any():
             return False  # nie było jeszcze sesji po sygnale
+        start = int(np.argmax(after_mask))
         s = 1 if e.direction == "LONG" else -1
-        o, h, l, c = (after[k].to_numpy(dtype=float) for k in ("Open", "High", "Low", "Close"))
-        dates = [str(d.date()) for d in pd.to_datetime(after.index)]
-        e.entry_price = round(float(o[0]), 4)
-        e.entry_date = dates[0]
+        o, h, l, c = (df[k].to_numpy(dtype=float) for k in ("Open", "High", "Low", "Close"))
+        dates = [str(d.date()) for d in idx]
+        trail = self.exit_mode == "trail"
+        atr = regime = None
+        if trail or self.thesis_exit:
+            d = add_indicators(df)
+            atr, regime = d["atr"].to_numpy(dtype=float), d["regime"].to_numpy(dtype=float)
+        e.entry_price = round(float(o[start]), 4)
+        e.entry_date = dates[start]
         e.status = "OTWARTA"
         e.last_price = round(float(c[-1]), 4)
-        n = min(len(after), self.max_hold)
-        e.sessions = n
-        for j in range(n):
-            hit_sl = l[j] <= e.stop_loss if s > 0 else h[j] >= e.stop_loss
-            hit_tp = h[j] >= e.take_profit if s > 0 else l[j] <= e.take_profit
-            if hit_sl:
-                price = min(o[j], e.stop_loss) if s > 0 else max(o[j], e.stop_loss)
-                return self._close(e, "SL", dates[j], price, j + 1)
-            if hit_tp:
-                price = max(o[j], e.take_profit) if s > 0 else min(o[j], e.take_profit)
-                return self._close(e, "TP", dates[j], price, j + 1)
-        if len(after) >= self.max_hold:
-            return self._close(e, "CZAS", dates[n - 1], c[n - 1], n)
-        return False
+        hold = self.trail_max_hold if trail else self.max_hold
+        price, reason, j, stop = exit_path(o, h, l, c, start, s, e.entry_price, e.stop_loss,
+                                           None if trail else e.take_profit, e.risk, hold, atr, regime,
+                                           self.trail_atr if trail else 0.0, self.thesis_exit)
+        e.sessions = min(len(c) - start, hold)
+        e.current_stop = round(float(stop), 4)
+        e.note = "TEZA_JUTRO" if reason == "TEZA_JUTRO" else ""
+        if price is None:
+            return False
+        return self._close(e, reason, dates[j], price, j - start + 1)
 
     def _close(self, e: Entry, status: str, date: str, price: float, sessions: int) -> bool:
         s = 1 if e.direction == "LONG" else -1

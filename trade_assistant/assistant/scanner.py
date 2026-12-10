@@ -90,7 +90,18 @@ def _make_signal(ticker: str, market: str, last: pd.Series, direction: str, fina
         news_summary=tick_sent.summary, headlines=[h.title for h in heads[:5]],
         regime=int(last["regime"]), market_ok=market_ok,
         features=ml.directed(ml.raw_from_row(last), direction, market_ok).tolist(),
+        exit_plan=exit_plan(cfg),
     )
+
+
+def exit_plan(cfg: Settings) -> str:
+    parts = []
+    if cfg.exit_mode == "trail":
+        parts.append(f"bez stałego TP - stop podąża za ceną ({cfg.trail_atr:g}× ATR od najlepszej ceny), "
+                     "po zysku +1R stop na cenę wejścia; bot napisze, kiedy przesunąć SL")
+    if cfg.thesis_exit:
+        parts.append("zamknij wcześniej, gdy trend odwróci się przeciw pozycji (bot da znać)")
+    return "; ".join(parts)
 
 
 def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: sentiment.ClaudeAnalyst | None = None,

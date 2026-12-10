@@ -203,6 +203,15 @@ Oprócz sita bot ma model uczenia maszynowego (`ML=true`, `assistant/ml.py`), kt
 
 `/model` pokazuje wyniki testu, `/trenuj` trenuje model od nowa (kilka minut). Z wiersza poleceń: `python main.py model` i `python main.py trenuj`.
 
+### Wyjście z pozycji: trailing stop i zepsuta teza
+
+Dwie lekcje z *Market Wizards*: tnij straty szybko i pozwól zyskom rosnąć, a gdy powód wejścia znika, wyjdź, nie czekając na stop.
+
+- **Trailing stop** (`EXIT_MODE=trail`): zamiast stałego TP na 2R stop podąża za ceną (najlepsza cena od wejścia minus `TRAIL_ATR` × ATR). Po zysku +1R stop nie spada poniżej ceny wejścia, a sam stop tylko się zacieśnia. Gdy stop się przesunie, bot pisze w Telegramie „🔁 przesuń Stop Loss na …”, bo zlecenia w XTB ustawiasz sam.
+- **Zepsuta teza** (`THESIS_EXIT=true`): gdy trend odwróci się przeciw pozycji, bot pisze „🧭 zamknij na najbliższym otwarciu”, nawet jeśli stop nie został trafiony.
+- **Bot sam wybiera sposób wyjścia** (gdy `LEARNING=true`): przy odświeżaniu danych do uczenia maszynowego (co ok. 30 dni) porównuje stały TP, trailing, zepsutą tezę i ich połączenie na tej samej historii. Zmienia sposób wyjścia tylko wtedy, gdy nowy jest lepszy w całym okresie i w obu jego połowach. Wynik widać w `/model` i `/sito`.
+- `/porownanie 5y` pokazuje wszystkie warianty obok siebie.
+
 ## Trend i Ichimoku
 
 Bot codziennie sprawdza, czy spółka jest w trendzie. Trend wymaga spełnienia wszystkich warunków: ADX ≥ 25,
