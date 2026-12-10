@@ -23,6 +23,8 @@
   .status b { color: var(--text); font-weight: 500; }
   .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--long); margin-right: 7px; vertical-align: 1px; }
   .dot.off { background: var(--short); }
+  .off { background: none; border: 1px solid var(--line); color: var(--faint); border-radius: 50%; width: 30px; height: 30px; cursor: pointer; font-size: 14px; }
+  .off:hover { color: var(--warn); border-color: var(--warn); }
   .clock { margin-left: auto; color: var(--faint); font-size: 13px; font-variant-numeric: tabular-nums; }
   .indices { display: flex; gap: 8px 36px; flex-wrap: wrap; padding: 14px 0 26px; border-top: 1px solid var(--line); }
   .idx .n { color: var(--muted); font-size: 12px; }
@@ -129,6 +131,7 @@
   <div class="logo">claude<span>Trade</span></div>
   <div class="status" id="pills"></div>
   <div class="clock" id="clock"></div>
+  <button class="off" id="offBtn" title="Wyłącz bota (działa w tle bez okna)">⏻</button>
 </header>
 <div class="indices" id="indices"></div>
 <main>
@@ -593,6 +596,14 @@ document.querySelectorAll(".quick button").forEach(b => b.onclick = () => ask(b.
 
 setInterval(() => $("clock").textContent = new Date().toLocaleString("pl-PL", {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}), 1000);
 refresh(); setInterval(refresh, 30000);
+$("offBtn").onclick = async () => {
+  if (!confirm("Wyłączyć bota? Przestanie wysyłać sygnały i newsy, dopóki nie klikniesz ikony claudeTrade na pulpicie.")) return;
+  try {
+    const r = await (await fetch("/api/stop", {method: "POST", headers: H})).json();
+    if (r.ok === false) return alert(r.text);
+  } catch (e) {}
+  document.body.innerHTML = '<p style="padding:40px;color:#7d8595;font:15px system-ui">Bot wyłączony. Włączysz go ikoną claudeTrade na pulpicie. Możesz zamknąć to okno.</p>';
+};
 </script>
 </body>
 </html>

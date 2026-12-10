@@ -68,3 +68,37 @@ def test_chart_api(tmp_path, monkeypatch):
     assert out["regime"] in (-2, -1, 0, 1, 2) and out["regime_label"]
     monkeypatch.setattr(dashboard.data, "download", lambda *a, **k: {})
     assert "error" in dashboard.App(c).chart("XXXX")
+
+
+def test_stop_button(tmp_path, monkeypatch):
+    import threading
+
+    c = Settings()
+    c.output_dir = str(tmp_path)
+    c.journal_path = str(tmp_path / "dziennik.csv")
+    monkeypatch.setattr(dashboard.App, "price_loop", lambda self: None)
+    stopped = threading.Event()
+    monkeypatch.setattr(dashboard, "STOP", stopped.set)
+    server = dashboard.start(c, None, port=8793)
+    try:
+        try:  # bez nagłówka panelu obca strona nie wyłączy bota
+            urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8793/api/stop", data=b"", method="POST"),
+                                   timeout=5)
+            raise AssertionError("powinno być 403")
+        except urllib.error.HTTPError as e:
+            assert e.code == 403
+        assert not stopped.wait(1)
+        req = urllib.request.Request("http://127.0.0.1:8793/api/stop", data=b"", method="POST",
+                                     headers={"X-ClaudeTrade": "1"})
+        assert json.loads(urllib.request.urlopen(req, timeout=5).read())["ok"] is True
+        assert stopped.wait(3)
+    finally:
+        server.shutdown()
+
+
+def test_launcher_files():
+    root = Path(__file__).resolve().parent.parent
+    vbs = (root / "assets" / "claudeTrade.vbs").read_bytes()
+    assert b"\r\n" in vbs and b"start_bot.bat\"\"\", 0, False" in vbs  # 0 = ukryte okno
+    bat = (root / "start_bot.bat").read_text()
+    assert "if %errorlevel%==4 exit /b 0" in bat
