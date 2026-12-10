@@ -382,7 +382,7 @@ def describe(cfg: Settings, model: Model | None = None) -> str:
 
 
 # ------------------------------------------------------------------ pełny cykl treningu
-DATASET_VERSION = 3  # 2: koszty XTB wg rynku, potwierdzenie tygodniowe; 3: długość pozycji (sesje)
+DATASET_VERSION = 4  # 2: koszty XTB wg rynku, potwierdzenie tygodniowe; 3: długość pozycji (sesje); 4: GPW z mWIG40 i sWIG80
 
 
 def dataset_signature(cfg: Settings) -> dict:

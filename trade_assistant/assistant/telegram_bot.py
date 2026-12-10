@@ -52,7 +52,7 @@ ALIASES = {
 _PL_BASE = {t.split(".")[0] for t in PL}
 _DE_BASE = {t.split(".")[0] for t in DE}
 _US = set(US)
-MARKETS = {"us": "USA (~120 dużych spółek)", "us_full": "całe S&P 500", "pl": "GPW", "de": "DAX 40"}
+MARKETS = {"us": "USA (~120 dużych spółek)", "us_full": "całe S&P 500", "pl": "GPW: WIG20 + mWIG40 + sWIG80 (~110 spółek)", "pl20": "GPW: tylko WIG20", "de": "DAX 40"}
 
 HELP = """🤖 Pisz do mnie normalnie, jak do analityka, np.:
 • co sądzisz o orlenie?

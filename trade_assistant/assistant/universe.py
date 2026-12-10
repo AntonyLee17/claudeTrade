@@ -23,13 +23,31 @@ CB BA MU LRCX PANW SNPS CDNS KLAC UBER ABNB PYPL SHOP PLTR COIN CRWD SNOW MRVL A
 NKE F GM MO BMY UPS FDX DELL HPQ ANET TGT KHC SQ RIVN LCID SOFI HOOD MSTR DDOG ZS NET
 """.split()
 
-# GPW: WIG20 + część mWIG40
-PL = """
+# GPW (skład indeksów orientacyjny - zmienia się przy rewizjach; spółki, których
+# Yahoo nie zna, są pomijane przy pobieraniu, a zbyt mało płynne odpada filtr
+# obrotu MIN_AVG_TURNOVER)
+WIG20 = """
 PKO.WA PKN.WA PZU.WA PEO.WA KGH.WA LPP.WA DNP.WA ALE.WA CDR.WA SPL.WA MBK.WA CPS.WA
-OPL.WA PGE.WA JSW.WA KRU.WA KTY.WA ALR.WA BDX.WA PCO.WA
-TPE.WA ENA.WA ACP.WA BHW.WA CCC.WA DOM.WA XTB.WA TXT.WA ASB.WA ATT.WA GPW.WA ING.WA
-MIL.WA PEP.WA 11B.WA BFT.WA EAT.WA AMC.WA
+OPL.WA PGE.WA KRU.WA KTY.WA ALR.WA BDX.WA PCO.WA CCC.WA ZAB.WA
 """.split()
+
+MWIG40 = """
+11B.WA ACP.WA AMC.WA APR.WA ASB.WA ATT.WA BFT.WA BHW.WA CAR.WA CBF.WA DIA.WA DOM.WA
+DVL.WA EAT.WA ENA.WA EUR.WA GPP.WA GPW.WA ING.WA JSW.WA LWB.WA MIL.WA MRC.WA NEU.WA
+PEP.WA TPE.WA TXT.WA WPL.WA XTB.WA TEN.WA VRG.WA ABE.WA CMR.WA STP.WA PLW.WA MBR.WA
+BRS.WA KGN.WA
+""".split()
+
+SWIG80 = """
+ARH.WA ATC.WA ASE.WA BIO.WA BOS.WA COG.WA DAT.WA DCR.WA ECH.WA ENT.WA ERB.WA FTE.WA
+GEA.WA HUG.WA LBW.WA MAB.WA MCI.WA MLG.WA MNC.WA MOC.WA MRB.WA NWG.WA OPN.WA PBX.WA
+PCF.WA PCR.WA PHN.WA PXM.WA QRS.WA RBW.WA RVU.WA SCP.WA SEL.WA SGN.WA SHO.WA SLV.WA
+SNT.WA STX.WA TIM.WA TOA.WA TOR.WA UNT.WA VOX.WA VRC.WA WLT.WA WWL.WA ZAP.WA BNP.WA
+CRI.WA ZEP.WA ABS.WA
+""".split()
+
+# Cała GPW: WIG20 + mWIG40 + sWIG80 (bez powtórzeń, kolejność zachowana)
+PL = list(dict.fromkeys(WIG20 + MWIG40 + SWIG80))
 
 # Niemcy: DAX 40
 DE = """
@@ -69,10 +87,13 @@ def build_universe(markets: list[str], extra: list[str] | None = None) -> dict[s
             m = "us"
         elif m == "pl":
             tickers = PL
+        elif m == "pl20":
+            tickers = WIG20
+            m = "pl"
         elif m == "de":
             tickers = DE
         else:
-            log.warning("Nieznany rynek: %s (dostępne: us, us_full, pl, de)", m)
+            log.warning("Nieznany rynek: %s (dostępne: us, us_full, pl, pl20, de)", m)
             continue
         for t in tickers:
             universe.setdefault(t, m)
