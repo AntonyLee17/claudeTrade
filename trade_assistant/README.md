@@ -175,6 +175,21 @@ W raporcie i w panelu widać stan portfela oraz listę **odpuszczonych** sygnał
 
 `/porownanie 5y` porównuje też obecne zasady z poprzednimi, luźniejszymi (próg 55, bez filtrów). Limity portfela nie są częścią backtestu, bo backtest liczy każdą spółkę osobno.
 
+### Uczące się sito
+
+Sito nie jest stałe, tylko uczy się na wynikach (`LEARNING=true`, `assistant/learning.py`):
+
+- **Każdy odrzucony sygnał** trafia do „dziennika cieni” (`output/sito_dziennik.csv`) z powodem odrzucenia: za niska ocena, słaby trend, za duża zmienność, pod prąd indeksu, newsy przeciw albo limity portfela. Cień jest rozliczany jak prawdziwa pozycja, więc wiadomo, co by było, gdyby bot wszedł.
+- Bot uczy się **w trakcie sesji**: w dni robocze co godzinę (9-22) rozlicza pozycje i cienie na bieżących cenach, a dodatkowo przy wieczornym skanie.
+- **Luzowanie:** jeśli sygnały odrzucone przez jakiś filtr wyraźnie zarabiałyby (średnio ponad +0,15 R i lepiej niż przepuszczone, co najmniej 20 transakcji), filtr luzuje się o jeden krok.
+- **Zaostrzanie:** jeśli najsłabsze przepuszczone sygnały, tuż nad progiem, wyraźnie tracą (poniżej -0,15 R, co najmniej 15 transakcji), filtr się zaostrza.
+- **Blokada grup:** seria strat w grupie rynek + kierunek (np. SHORT na GPW) blokuje tę grupę. Odblokowuje ją poprawa wyników w cieniu.
+- **Bezpieczniki:** jeden krok naraz, granice (ocena 55-80, ADX 14-30, stop 5-12%), a po każdej zmianie liczą się tylko transakcje zawarte po niej.
+
+Każdą zmianę bot zgłasza w Telegramie („🧠 Sito nauczyło się…”). `/sito` pokazuje aktualne progi, wyniki odrzuconych sygnałów i historię zmian.
+
+**Reset:** `/reset tak` w Telegramie (albo `python main.py reset`) zeruje pozycje bota i naukę sita. Stare pliki nie są kasowane, tylko trafiają do `output/` z dopiskiem `_archiwum_<data>`.
+
 ## Trend i Ichimoku
 
 Bot codziennie sprawdza, czy spółka jest w trendzie. Trend wymaga spełnienia wszystkich warunków: ADX ≥ 25,

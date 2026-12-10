@@ -74,6 +74,7 @@ class Settings:
     max_per_market: int = _env("MAX_PER_MARKET", 3)  # us / pl / de
     max_same_direction: int = _env("MAX_SAME_DIRECTION", 4)  # nie więcej niż X pozycji LONG (albo SHORT) naraz
     risk_brake: bool = _env("RISK_BRAKE", True)  # po serii strat ryzyko na transakcję o połowę
+    learning: bool = _env("LEARNING", True)  # uczące się sito: progi same się dostosowują (assistant/learning.py)
 
     # --- Newsy / sentyment ---
     use_news: bool = _env("USE_NEWS", True)

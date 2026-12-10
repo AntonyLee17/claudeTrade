@@ -47,6 +47,7 @@ def cfg(**kw) -> Settings:
     s.extra_tickers = []
     s.journal_path = "/nonexistent/dziennik.csv"  # testy nie czytają prawdziwego dziennika
     s.market_filter = False  # filtr rynku ma osobne testy (test_riskguard.py)
+    s.learning = False  # sito ma osobne testy (test_learning.py)
     for k, v in kw.items():
         setattr(s, k, v)
     return s

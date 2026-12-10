@@ -124,6 +124,7 @@ class Signal:
     news_summary: str = ""
     headlines: list[str] = field(default_factory=list)
     regime: int = 0  # 2 mocny wzrostowy .. -2 mocny spadkowy (indicators.regime)
+    market_ok: bool = True  # kierunek zgodny z indeksem (riskguard.market_trend)
 
     def to_dict(self) -> dict:
         return asdict(self)

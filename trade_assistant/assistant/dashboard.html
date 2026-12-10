@@ -244,8 +244,9 @@ function renderSignals(s) {
   $("sentiment").textContent = se && se.summary ? `Nastroje ${se.score > 0 ? "+" : ""}${Math.round(se.score)}: ${se.summary}` : "";
   $("sentiment").style.display = se && se.summary ? "" : "none";
   const g = $("guard"); g.replaceChildren();
-  if (sc.risk_note || (sc.skipped || []).length) {
-    const wrap = el("div", {class: "guard"}, sc.risk_note ? el("div", {class: "note"}, sc.risk_note) : null);
+  if (sc.risk_note || sc.sieve || (sc.skipped || []).length) {
+    const wrap = el("div", {class: "guard"}, sc.risk_note ? el("div", {class: "note"}, sc.risk_note) : null,
+                    sc.sieve ? el("div", {class: "note", style: "margin-top:4px"}, sc.sieve) : null);
     if ((sc.skipped || []).length) {
       const ul = el("ul");
       for (const k of sc.skipped.slice(0, 40)) ul.append(el("li", {}, el("b", {}, k.ticker), " – " + k.reason));

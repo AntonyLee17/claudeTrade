@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import data, journal, news, risk, riskguard, sentiment, verify
+from . import data, journal, learning, news, risk, riskguard, sentiment, verify
 from .config import Settings
 from .signals import Signal, direction_from_score, explain, score_frame
 from .universe import BENCHMARKS, build_universe
@@ -30,6 +30,8 @@ class ScanResult:
     global_headlines: list[str] = field(default_factory=list)
     skipped: list[tuple[str, str]] = field(default_factory=list)  # (ticker, powód) - odrzucone przez strażnika ryzyka
     risk_note: str = ""  # stan portfela / hamulec ryzyka
+    shadows: list = field(default_factory=list)  # [(Signal, kod)] - odrzucone, do dziennika cieni
+    frames: dict = field(default_factory=dict, repr=False)  # dane ze skanu (do rozliczenia dzienników bez ponownego pobierania)
 
 
 def _news_adjustment(sent: sentiment.Sentiment, weight: float) -> float:
@@ -37,8 +39,14 @@ def _news_adjustment(sent: sentiment.Sentiment, weight: float) -> float:
     return sent.score / 100 * sent.importance / 100 * weight
 
 
-def evaluate_ticker(df: pd.DataFrame, bench_ret60: pd.Series | None, cfg: Settings) -> tuple[pd.Series, str | None] | None:
-    """Ocena techniczna ostatniej świecy. Zwraca (wiersz, kierunek) lub None, gdy spółka odpada."""
+SHADOW_MARGIN = 10  # sygnały do 10 pkt poniżej progu też idą do cienia - żeby sito wiedziało, czy próg nie jest za wysoki
+SHADOWS_PER_CODE = 6  # limit cieni z jednego powodu na skan (dziennik nie puchnie)
+
+
+def evaluate_ticker(df: pd.DataFrame, bench_ret60: pd.Series | None, cfg: Settings,
+                    margin: float = 0) -> tuple[pd.Series, str | None] | None:
+    """Ocena techniczna ostatniej świecy. Zwraca (wiersz, kierunek) lub None, gdy spółka odpada.
+    margin > 0: kierunek liczony z progiem obniżonym o margin (kandydaci do dziennika cieni)."""
     if len(df) < 220:
         return None
     d = score_frame(df, bench_ret60, cfg.ichimoku_score)
@@ -47,8 +55,8 @@ def evaluate_ticker(df: pd.DataFrame, bench_ret60: pd.Series | None, cfg: Settin
         return None
     if np.isnan(last["atr"]) or last["atr"] <= 0:
         return None
-    direction = direction_from_score(last["score"], last["Close"], last["ema200"], cfg.signal_threshold, cfg.allow_short,
-                                     int(last["regime"]) if cfg.trend_filter else None)
+    direction = direction_from_score(last["score"], last["Close"], last["ema200"], cfg.signal_threshold - margin,
+                                     cfg.allow_short, int(last["regime"]) if cfg.trend_filter else None)
     return last, direction
 
 
@@ -61,8 +69,34 @@ def _load_book(cfg: Settings, today: str) -> riskguard.Book:
     return riskguard.Book()
 
 
+def _make_signal(ticker: str, market: str, last: pd.Series, direction: str, final: float, cfg: Settings,
+                 fx: dict, risk_pct: float, market_ok: bool, reasons: list[str] | None = None,
+                 tick_sent: sentiment.Sentiment = sentiment.NEUTRAL, heads: list | None = None) -> Signal:
+    price = float(last["Close"])
+    sl, tp = risk.levels(direction, price, float(last["atr"]), cfg.atr_stop_mult, cfg.reward_risk)
+    rate = fx.get(market, 1.0)  # ryzyko liczone w PLN: cena w walucie spółki * kurs
+    qty, risk_amt = risk.position_size(cfg.account_size, risk_pct, price * rate, sl * rate)
+    heads = heads or []
+    return Signal(
+        ticker=ticker, market=market, direction=direction,
+        score=round(float(last["score"]), 1),
+        final_score=round(float(np.clip(final, -100, 100)), 1),
+        price=round(price, 2), stop_loss=round(sl, 2), take_profit=round(tp, 2),
+        atr=round(float(last["atr"]), 2), rsi=round(float(last["rsi"]), 1), adx=round(float(last["adx"]), 1),
+        position_size=qty, risk_amount=risk_amt,
+        date=str(last.name.date() if hasattr(last.name, "date") else last.name),
+        reasons=reasons if reasons is not None else explain(last, direction),
+        news_score=tick_sent.score if tick_sent.source != "none" else None,
+        news_summary=tick_sent.summary, headlines=[h.title for h in heads[:5]],
+        regime=int(last["regime"]), market_ok=market_ok,
+    )
+
+
 def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: sentiment.ClaudeAnalyst | None = None,
          book: riskguard.Book | None = None) -> ScanResult:
+    state = learning.load_state(cfg) if cfg.learning else {}
+    cfg = learning.effective(cfg, state)  # progi nauczone przez sito
+    blocked = learning.blocked(cfg, state)
     universe = build_universe(cfg.markets, cfg.extra_tickers)
     markets_used = sorted(set(universe.values()))
     bench_tickers = [BENCHMARKS[m] for m in markets_used if m in BENCHMARKS]
@@ -82,32 +116,43 @@ def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: 
     for m, t in FX_TICKERS.items():
         fx[m] = float(frames[t]["Close"].iloc[-1]) if t in frames else 1.0
 
-    candidates: list[tuple[str, str, pd.Series, str]] = []
-    skipped: list[tuple[str, str]] = []
-    liquid = 0
-    for ticker, market in universe.items():
-        df = frames.get(ticker)
-        if df is None:
-            continue
-        res = evaluate_ticker(df, bench_ret.get(market), cfg)
-        if res is None:
-            continue
-        liquid += 1
-        last, direction = res
-        if direction:
-            why = riskguard.quality_reject(float(last["adx"]), float(last["atr"]), float(last["Close"]), direction, cfg,
-                                           riskguard.market_allows(market_tr.get(market), direction))
-            if why:
-                skipped.append((ticker, why))
-                continue
-            candidates.append((ticker, market, last, direction))
-    log.info("Przeskanowano %d spółek, %d płynnych, %d kandydatów, %d odrzuconych przez filtry jakości",
-             len(universe), liquid, len(candidates), len(skipped))
     today = datetime.now().strftime("%Y-%m-%d")
     if book is None:
         book = _load_book(cfg, today)
     mult, brake_note = riskguard.risk_multiplier(book, cfg)
     risk_pct = cfg.risk_per_trade_pct * mult
+
+    candidates: list[tuple[str, str, pd.Series, str, bool]] = []
+    skipped: list[tuple[str, str]] = []
+    shadows: list[tuple[Signal, str]] = []  # odrzucone sygnały do dziennika cieni (nauka sita)
+    liquid = 0
+    for ticker, market in universe.items():
+        df = frames.get(ticker)
+        if df is None:
+            continue
+        res = evaluate_ticker(df, bench_ret.get(market), cfg, margin=SHADOW_MARGIN if cfg.learning else 0)
+        if res is None:
+            continue
+        liquid += 1
+        last, direction = res
+        if not direction:
+            continue
+        m_ok = riskguard.market_allows(market_tr.get(market), direction)
+        if abs(last["score"]) < cfg.signal_threshold:  # tuż pod progiem: tylko cień
+            shadows.append((_make_signal(ticker, market, last, direction, float(last["score"]), cfg, fx, risk_pct, m_ok),
+                            "score"))
+            continue
+        q = riskguard.quality_check(float(last["adx"]), float(last["atr"]), float(last["Close"]), direction, cfg, m_ok)
+        if q is None and (market, direction) in blocked:
+            q = ("sito", f"sito zablokowało {direction} na tym rynku (seria strat)")
+        if q:
+            skipped.append((ticker, q[1]))
+            shadows.append((_make_signal(ticker, market, last, direction, float(last["score"]), cfg, fx, risk_pct, m_ok),
+                            q[0]))
+            continue
+        candidates.append((ticker, market, last, direction, m_ok))
+    log.info("Przeskanowano %d spółek, %d płynnych, %d kandydatów, %d odrzuconych przez filtry jakości",
+             len(universe), liquid, len(candidates), len(skipped))
 
     candidates.sort(key=lambda c: abs(c[2]["score"]), reverse=True)
     candidates = candidates[: cfg.max_signals * 2]
@@ -122,7 +167,7 @@ def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: 
         log.info("Nastroje rynkowe: %+.0f (ważność %.0f) [%s]", market_sent.score, market_sent.importance, market_sent.source)
 
     signals: list[Signal] = []
-    for ticker, market, last, direction in candidates:
+    for ticker, market, last, direction, m_ok in candidates:
         s = 1 if direction == "LONG" else -1
         final = float(last["score"]) + _news_adjustment(market_sent, cfg.sentiment_weight / 2)
         reasons = explain(last, direction)
@@ -138,52 +183,41 @@ def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: 
             opposing = tick_sent.score * s
             if opposing <= -cfg.block_on_strong_news and tick_sent.importance >= 50:
                 log.info("%s %s zablokowany przez newsy: %s", direction, ticker, tick_sent.summary)
+                skipped.append((ticker, "silne newsy przeciw kierunkowi"))
+                shadows.append((_make_signal(ticker, market, last, direction, final, cfg, fx, risk_pct, m_ok, reasons,
+                                             tick_sent, heads), "news"))
                 continue
             if tick_sent.score * s >= 30 and tick_sent.importance >= 40:
                 reasons.append("newsy wspierają kierunek")
+        sig = _make_signal(ticker, market, last, direction, final, cfg, fx, risk_pct, m_ok, reasons, tick_sent, heads)
         if final * s < cfg.signal_threshold:
             skipped.append((ticker, "za słaby po uwzględnieniu newsów"))
+            shadows.append((sig, "news"))
             continue
-
-        price = float(last["Close"])
-        sl, tp = risk.levels(direction, price, float(last["atr"]), cfg.atr_stop_mult, cfg.reward_risk)
-        # ryzyko liczone w PLN: cena w walucie spółki * kurs
-        rate = fx.get(market, 1.0)
-        qty, risk_amt = risk.position_size(cfg.account_size, risk_pct, price * rate, sl * rate)
-        signals.append(
-            Signal(
-                ticker=ticker,
-                market=market,
-                direction=direction,
-                score=round(float(last["score"]), 1),
-                final_score=round(float(np.clip(final, -100, 100)), 1),
-                price=round(price, 2),
-                stop_loss=round(sl, 2),
-                take_profit=round(tp, 2),
-                atr=round(float(last["atr"]), 2),
-                rsi=round(float(last["rsi"]), 1),
-                adx=round(float(last["adx"]), 1),
-                position_size=qty,
-                risk_amount=risk_amt,
-                date=str(last.name.date() if hasattr(last.name, "date") else last.name),
-                reasons=reasons,
-                news_score=tick_sent.score if tick_sent.source != "none" else None,
-                news_summary=tick_sent.summary,
-                headlines=[h.title for h in heads[:5]],
-                regime=int(last["regime"]),
-            )
-        )
+        signals.append(sig)
 
     signals.sort(key=lambda x: abs(x.final_score), reverse=True)
+    by_ticker = {x.ticker: x for x in signals}
     signals, full = riskguard.select(signals[: cfg.max_signals], book, cfg)
     skipped += full
+    shadows += [(by_ticker[t], "limit") for t, why in full if t in by_ticker and why != "już jest w portfelu"]
     note = riskguard.portfolio_line(book, len(signals), cfg, risk_pct)
     if brake_note:
         note += "\n" + brake_note
+    # limit cieni z jednego powodu - najmocniejsze
+    shadows.sort(key=lambda x: abs(x[0].score), reverse=True)
+    per_code: dict[str, int] = {}
+    kept = []
+    for sig, code in shadows:
+        per_code[code] = per_code.get(code, 0) + 1
+        if per_code[code] <= SHADOWS_PER_CODE:
+            kept.append((sig, code))
     return ScanResult(
         signals=signals,
         skipped=skipped,
         risk_note=note,
+        shadows=kept,
+        frames=frames,
         market_sentiment=market_sent,
         scanned=len(universe),
         passed_liquidity=liquid,

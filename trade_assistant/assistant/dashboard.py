@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import data, journal
+from . import learning, data, journal
 from .config import Settings
 
 log = logging.getLogger(__name__)
@@ -173,7 +173,8 @@ class App:
             "indices": indices,
             "scan": {"timestamp": sig.get("timestamp"), "scanned": sig.get("scanned"),
                      "sentiment": sig.get("market_sentiment"), "signals": signals,
-                     "skipped": sig.get("skipped", []), "risk_note": sig.get("risk_note", "")},
+                     "skipped": sig.get("skipped", []), "risk_note": sig.get("risk_note", ""),
+                     "sieve": learning.summary_line(cfg)},
             "positions": positions,
             "closed": closed,
             "stats": stats,
