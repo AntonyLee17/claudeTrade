@@ -154,6 +154,27 @@ Wysyła na Telegram **tylko nowe i ważne** wiadomości. Przykład:
 - **Koszt Claude'a:** do Claude'a trafiają tylko nagłówki z oznakami ważności, czyli słowami typu Fed, wyniki, przejęcie, cła albo spółka z listy obserwowanych. Pozostałe są pomijane bez kosztu. Szacunkowo wychodzi kilka dolarów dziennie na `claude-opus-5-5` i kilka centów na `NEWS_MODEL=claude-haiku-5-5`.
 - **Najbardziej punktualnie** działa na własnym komputerze albo serwerze (np. VPS za kilkanaście zł miesięcznie): `python main.py news`.
 
+## Zarządzanie ryzykiem (strażnik ryzyka)
+
+Bot nie wchodzi w każdy sygnał. Zanim sygnał trafi do Ciebie i do dziennika, przechodzi dwa sita.
+
+**1. Jakość sygnału:**
+- ocena musi wynosić co najmniej 65 punktów (`SIGNAL_THRESHOLD`, wcześniej 55),
+- ADX co najmniej 20, żeby nie grać w rynku bez kierunku (`MIN_ADX`),
+- stop nie dalej niż 8% od ceny, żeby odpadały spółki zbyt zmienne (`MAX_STOP_PCT`),
+- kierunek zgodny z całym rynkiem: LONG tylko, gdy indeks (S&P 500, WIG20, DAX) jest nad EMA200, a SHORT nie w czasie zdrowej hossy na indeksie (`MARKET_FILTER`).
+
+**2. Portfel jako całość (liczony z dziennika):**
+- najwyżej 6 otwartych pozycji, czyli łączne ryzyko około 6% kapitału (`MAX_OPEN_POSITIONS`),
+- najwyżej 3 nowe wejścia dziennie (`MAX_NEW_PER_DAY`), wybierane od najmocniejszych,
+- najwyżej 3 pozycje na jednym rynku (`MAX_PER_MARKET`) i 4 w jednym kierunku (`MAX_SAME_DIRECTION`),
+- bez drugiej pozycji na tej samej spółce,
+- **hamulec:** po 3 stratach z rzędu albo -3 R w ostatnich 10 transakcjach ryzyko na transakcję spada o połowę, dopóki wyniki się nie poprawią (`RISK_BRAKE`).
+
+W raporcie i w panelu widać stan portfela oraz listę **odpuszczonych** sygnałów z powodem, więc wiadomo, że bot odpuścił świadomie.
+
+`/porownanie 5y` porównuje też obecne zasady z poprzednimi, luźniejszymi (próg 55, bez filtrów). Limity portfela nie są częścią backtestu, bo backtest liczy każdą spółkę osobno.
+
 ## Trend i Ichimoku
 
 Bot codziennie sprawdza, czy spółka jest w trendzie. Trend wymaga spełnienia wszystkich warunków: ADX ≥ 25,
@@ -258,10 +279,12 @@ Plik `.github/workflows/trade-signals.yml` uruchamia skan w dni robocze o 21:40 
 | `EXTRA_TICKERS` | - | własne spółki, np. `PLTR,CDR.WA,RHM.DE` |
 | `INTERVAL` | `1d` | `1d` swing, `1h` daytrading |
 | `DATA_FALLBACK` | `true` | Stooq.pl jako zapas, gdy Yahoo nie zwróci danych |
-| `SIGNAL_THRESHOLD` | `55` | wyżej = mniej sygnałów, ale mocniejszych |
+| `SIGNAL_THRESHOLD` | `65` | wyżej = mniej sygnałów, ale mocniejszych |
 | `ALLOW_SHORT` | `true` | SHORT na XTB wymaga **CFD na akcje** (zwykłych akcji nie da się sprzedać na krótko) |
 | `ACCOUNT_SIZE` | `10000` | kapitał w PLN |
 | `RISK_PER_TRADE_PCT` | `1` | maksymalna strata na transakcję (% kapitału) |
+| `MAX_OPEN_POSITIONS` | `6` | limit otwartych pozycji (strażnik ryzyka) |
+| `MAX_NEW_PER_DAY` | `3` | limit nowych wejść dziennie |
 | `NEWS_ALERT_MIN` | `65` | minimalna ważność newsa do alertu |
 | `WATCHLIST` | 10 dużych spółek z USA | spółki śledzone szczególnie w newsach |
 | `NEWS_MODEL` | `claude-opus-5-5` | model do oceny newsów (`claude-haiku-5-5` = taniej) |

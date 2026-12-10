@@ -55,7 +55,7 @@ class Settings:
     min_avg_turnover: float = _env("MIN_AVG_TURNOVER", 2_000_000.0)  # średni obrót dzienny w walucie notowań
 
     # --- Sygnały ---
-    signal_threshold: int = _env("SIGNAL_THRESHOLD", 55)  # |score| >= próg => sygnał
+    signal_threshold: int = _env("SIGNAL_THRESHOLD", 65)  # |score| >= próg => sygnał (wcześniej 55 - za dużo słabych)
     allow_short: bool = _env("ALLOW_SHORT", True)  # SHORT na XTB = CFD na akcje
     max_signals: int = _env("MAX_SIGNALS", 15)
 
@@ -64,6 +64,16 @@ class Settings:
     risk_per_trade_pct: float = _env("RISK_PER_TRADE_PCT", 1.0)
     atr_stop_mult: float = _env("ATR_STOP_MULT", 1.5)
     reward_risk: float = _env("REWARD_RISK", 2.0)
+
+    # --- Strażnik ryzyka (assistant/riskguard.py) ---
+    min_adx: int = _env("MIN_ADX", 20)  # słabszy trend = brak sygnału (rynek bez kierunku)
+    max_stop_pct: float = _env("MAX_STOP_PCT", 8.0)  # stop dalej niż X% od ceny = spółka za zmienna
+    market_filter: bool = _env("MARKET_FILTER", True)  # LONG tylko gdy indeks > EMA200, SHORT nie w silnej hossie
+    max_open_positions: int = _env("MAX_OPEN_POSITIONS", 6)
+    max_new_per_day: int = _env("MAX_NEW_PER_DAY", 3)
+    max_per_market: int = _env("MAX_PER_MARKET", 3)  # us / pl / de
+    max_same_direction: int = _env("MAX_SAME_DIRECTION", 4)  # nie więcej niż X pozycji LONG (albo SHORT) naraz
+    risk_brake: bool = _env("RISK_BRAKE", True)  # po serii strat ryzyko na transakcję o połowę
 
     # --- Newsy / sentyment ---
     use_news: bool = _env("USE_NEWS", True)
