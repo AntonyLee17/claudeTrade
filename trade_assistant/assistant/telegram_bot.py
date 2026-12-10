@@ -20,7 +20,6 @@ import re
 import time
 from pathlib import Path
 
-import numpy as np
 import requests
 
 from . import learning, ml, chat as chat_mod
@@ -73,6 +72,7 @@ Skróty (działają też bez Claude):
 /model - model uczenia maszynowego: jak sprawdza się na teście
 /trenuj - wytrenuj model ML od nowa (kilka minut)
 /sito - czego nauczyło się sito (progi, wyniki odrzuconych sygnałów)
+/raport - raport tygodnia (sam przychodzi w piątek wieczorem)
 /kopia - kopie zapasowe pamięci bota (/kopia teraz - zrób od razu)
 /reset - wyzeruj pozycje bota i zacznij od nowa (stary dziennik zostaje w archiwum)
 /aktualizuj - pobierz nową wersję bota od razu
@@ -294,6 +294,11 @@ def handle(text: str, cfg: Settings, analyst, reply, chat=None) -> None:
             return
         reply("⏳ Trenuję model na historii z kilku lat i transakcjach bota - to potrwa kilka minut.")
         reply(ML_TRAIN())
+        return
+    if cmd == "/raport":
+        from . import report
+
+        reply(report.week_text(cfg))
         return
     if cmd == "/kopia":
         from . import backup

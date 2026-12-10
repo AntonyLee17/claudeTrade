@@ -23,7 +23,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from assistant import backtest, dashboard, learning, ml, riskguard, data, journal, news_watch, notifier, scanner, sentiment, telegram_bot
+from assistant import backtest, dashboard, learning, ml, risk, riskguard, data, journal, news_watch, notifier, scanner, sentiment, telegram_bot
 from assistant.config import settings
 from assistant.universe import BENCHMARKS, build_universe, market_of
 
@@ -49,12 +49,18 @@ def _already_sent(res: scanner.ScanResult) -> list:
     return fresh
 
 
-def update_journal(res: scanner.ScanResult | None = None) -> str:
+def journal_kwargs(partial_today: bool = False) -> dict:
+    """Zasady wyjścia (także nauczone przez sito) i koszty XTB - takie same przy każdym rozliczaniu dziennika."""
+    eff = learning.effective(settings)
+    return {"exit_mode": eff.exit_mode, "trail_atr": eff.trail_atr, "thesis_exit": eff.thesis_exit,
+            "trail_max_hold": eff.trail_max_hold, "costs": risk.cost_map(settings), "partial_today": partial_today}
+
+
+def update_journal(res: scanner.ScanResult | None = None, partial_today: bool = False) -> str:
     """Rozlicza dziennik pozycji i dziennik cieni (odrzucone sygnały), dopisuje nowe sygnały ze skanu,
     a potem sito uczy się na wynikach. Zwraca tekst dla użytkownika: rozliczone pozycje i zmiany sita."""
     eff = learning.effective(settings)
-    kw = {"exit_mode": eff.exit_mode, "trail_atr": eff.trail_atr, "thesis_exit": eff.thesis_exit,
-          "trail_max_hold": eff.trail_max_hold}
+    kw = journal_kwargs(partial_today)
     j = journal.Journal(settings.journal_path, settings.journal_max_hold, **kw)
     sj = journal.Journal(learning.shadow_path(settings), settings.journal_max_hold, **kw)
     before = {e.id: (e.current_stop or e.stop_loss, e.note) for e in j.entries if e.is_open}
@@ -63,7 +69,7 @@ def update_journal(res: scanner.ScanResult | None = None) -> str:
     if missing:  # trend (EMA200) do wyjścia przy zepsutej tezie potrzebuje dłuższej historii
         frames.update(data.download(missing, "2y" if eff.thesis_exit else "6mo", "1d", fallback=settings.data_fallback))
     closed = j.update(frames)
-    actions = position_actions(j, before, eff)
+    actions = position_actions(j, before, eff) + earnings_warnings(j)
     shadow_closed = sj.update(frames)
     added = []
     if res is not None:
@@ -103,7 +109,7 @@ def ml_loop() -> None:
     while True:
         try:
             now = datetime.now()
-            missing = ml.load(settings) is None
+            missing = ml.load(settings) is None or ml.dataset_stale(settings)  # brak albo stara wersja danych
             quiet = now.weekday() >= 5 or now.hour < 7
             if ml.needs_training(settings) and (missing or quiet) and BUSY.acquire(timeout=600):
                 try:
@@ -132,6 +138,41 @@ def position_actions(j: journal.Journal, before: dict, eff) -> list[str]:
     return out
 
 
+def earnings_warnings(j: journal.Journal) -> list[str]:
+    """Ostrzeżenie, gdy otwarta pozycja ma wyniki kwartalne za EARNINGS_WARN_DAYS dni lub mniej (raz na pozycję)."""
+    from assistant import events
+
+    if not settings.earnings_filter:
+        return []
+    open_e = [e for e in j.entries if e.is_open]
+    if not open_e:
+        return []
+    try:
+        dates = events.earnings_dates(settings, [e.ticker for e in open_e])
+    except Exception:  # noqa: BLE001
+        log.exception("Kalendarz wyników: otwarte pozycje")
+        return []
+    path = Path(settings.output_dir) / "ostrzezenia_wyniki.json"
+    try:
+        warned = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError):
+        warned = {}
+    out = []
+    for e in open_e:
+        d = dates.get(e.ticker)
+        n = events.days_to(d)
+        if n is None or not 0 <= n <= settings.earnings_warn_days or warned.get(e.id) == d:
+            continue
+        when = "dziś" if n == 0 else "jutro" if n == 1 else f"za {n} dni"
+        out.append(f"📅 {e.direction} {e.ticker}: wyniki kwartalne {when} ({d}) - rozważ zamknięcie albo zmniejszenie "
+                   "pozycji przed publikacją (cena może przeskoczyć Stop Loss)")
+        warned[e.id] = d
+    if out:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(warned), encoding="utf-8")
+    return out
+
+
 def start_live_prices():
     """Ceny na żywo z Finnhub (USA) dla panelu + alarmy SL/TP w Telegramie. Bez FINNHUB_KEY: None."""
     from assistant import live
@@ -149,7 +190,7 @@ def start_live_prices():
                 try:
                     if Path(settings.journal_path).exists():
                         j = journal.Journal(settings.journal_path, settings.journal_max_hold)
-                        tp_on = settings.exit_mode != "trail"  # przy trailing stopie TP nie obowiązuje
+                        tp_on = learning.effective(settings).exit_mode != "trail"  # przy trailing stopie TP nie obowiązuje
                         alerts.set_positions([{"id": e.id, "ticker": e.ticker, "direction": e.direction,
                                                "sl": e.current_stop or e.stop_loss,
                                                "tp": e.take_profit if tp_on else None}
@@ -161,6 +202,26 @@ def start_live_prices():
         threading.Thread(target=positions_loop, name="alarmy", daemon=True).start()
     log.info("Ceny na żywo (Finnhub) włączone dla spółek z USA")
     return feed
+
+
+def report_loop() -> None:
+    """Wątek: raport tygodnia w Telegramie - piątek po wieczornym skanie (albo w weekend, jeśli się nie udało)."""
+    from assistant import report
+
+    marker = Path(settings.output_dir) / "raport_tydzien.txt"
+    while True:
+        try:
+            now = datetime.now()
+            last = marker.read_text().strip() if marker.exists() else ""
+            if settings.weekly_report and report.due(now, last, settings.scan_time):
+                with BUSY:  # po skanie i rozliczeniu, nie w trakcie
+                    text = report.week_text(settings)
+                notifier.send_telegram(text, settings.telegram_token, settings.telegram_chat_id)
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.write_text(report.week_id(now))
+        except Exception:  # noqa: BLE001
+            log.exception("Raport tygodnia")
+        time.sleep(600)
 
 
 def backup_loop() -> None:
@@ -189,7 +250,7 @@ def learning_loop() -> None:
         if not BUSY.acquire(timeout=600):
             continue
         try:
-            text = update_journal()
+            text = update_journal(partial_today=True)  # sesja trwa: dzisiejsza świeca jeszcze niezamknięta
             if text:
                 notifier.send_telegram(text, settings.telegram_token, settings.telegram_chat_id)
         except Exception:  # noqa: BLE001
@@ -268,7 +329,7 @@ def cmd_bot(once: bool) -> None:
 
 
 def cmd_results() -> None:
-    j = journal.Journal(settings.journal_path, settings.journal_max_hold)
+    j = journal.Journal(settings.journal_path, settings.journal_max_hold, **journal_kwargs())
     tickers = j.open_tickers()
     if tickers:
         j.update(data.download(tickers, "1y", "1d", fallback=settings.data_fallback))
@@ -407,6 +468,7 @@ def cmd_serve() -> None:
     threading.Thread(target=learning_loop, name="nauka", daemon=True).start()
     threading.Thread(target=ml_loop, name="ml", daemon=True).start()
     threading.Thread(target=backup_loop, name="kopia", daemon=True).start()
+    threading.Thread(target=report_loop, name="raport", daemon=True).start()
     telegram_bot.ML_TRAIN = lambda: ml_train(notify=False)  # komenda /trenuj
     telegram_bot.RESTART_FOR_UPDATE = restart_for_update  # komenda /aktualizuj
     dashboard.STOP = stop_bot  # przycisk "Wyłącz bota" w panelu
@@ -473,7 +535,7 @@ def cmd_compare(period: str) -> None:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("command", choices=["scan", "run", "news", "bot", "wyniki", "serve", "backtest", "ikona", "porownanie",
-                                       "sito", "reset", "trenuj", "model", "kopia", "przywroc"])
+                                       "sito", "reset", "trenuj", "model", "kopia", "przywroc", "raport"])
     p.add_argument("--once", action="store_true", help="news/bot: tylko jeden cykl")
     p.add_argument("--tickers", help="lista tickerów po przecinku (backtest)")
     p.add_argument("--period", default="5y", help="okres backtestu, np. 3y, 5y, 10y")
@@ -520,6 +582,10 @@ def main(argv: list[str] | None = None) -> int:
         print(ml_train(notify=False))
     elif args.command == "model":
         print(ml.describe(settings))
+    elif args.command == "raport":
+        from assistant import report
+
+        print(report.week_text(settings))
     elif args.command == "kopia":
         from assistant import backup
 

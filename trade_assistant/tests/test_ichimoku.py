@@ -68,7 +68,7 @@ def test_compare_variants_and_verdict():
     cfg.min_avg_turnover = 0
     frames = {"UP": make_df(0.003, n=700, seed=5), "DN": make_df(-0.003, n=700, seed=6), "FL": sideways(700)}
     res = backtest.compare_variants(frames, {"UP": "us", "DN": "us", "FL": "us"}, {}, cfg)
-    assert list(res) == [v[0] for v in backtest.VARIANTS]
+    assert list(res) == [v[0] for v in backtest.VARIANTS if v[0] != "Bez potwierdzenia tygodniowego"]  # obecna = bez filtra
     assert res["Obecna strategia"]["transakcje"] >= res["Tylko w trendzie"]["transakcje"]
     text = backtest.format_comparison(res, "3y", 3)
     assert "Porównanie strategii" in text and "Tylko w trendzie" in text

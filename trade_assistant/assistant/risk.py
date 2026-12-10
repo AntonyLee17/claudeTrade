@@ -4,6 +4,25 @@ from __future__ import annotations
 import math
 
 
+def market_key(market: str = "", ticker: str = "") -> str:
+    """us / pl / de - z nazwy rynku (us_full -> us) albo z końcówki tickera."""
+    m = (market or "").lower()
+    if m == "pl" or ticker.upper().endswith(".WA"):
+        return "pl"
+    if m == "de" or ticker.upper().endswith(".DE"):
+        return "de"
+    return "us"
+
+
+def cost_map(cfg) -> dict[str, float]:
+    return {"pl": float(cfg.cost_pl), "us": float(cfg.cost_us), "de": float(cfg.cost_de)}
+
+
+def cost_pct(cfg, market: str = "", ticker: str = "") -> float:
+    """Koszt całej transakcji w % (prowizja/spread/przewalutowanie w XTB) dla danego rynku."""
+    return cost_map(cfg)[market_key(market, ticker)]
+
+
 def levels(direction: str, price: float, atr: float, stop_mult: float, reward_risk: float) -> tuple[float, float]:
     risk = atr * stop_mult
     if direction == "LONG":

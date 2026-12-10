@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import data, journal, learning, ml, news, risk, riskguard, sentiment, verify
+from . import data, events, hold, journal, learning, ml, news, risk, riskguard, sentiment, verify
 from .config import Settings
 from .signals import Signal, direction_from_score, explain, score_frame
 from .universe import BENCHMARKS, build_universe
@@ -93,6 +93,10 @@ def _make_signal(ticker: str, market: str, last: pd.Series, direction: str, fina
     )
 
 
+def exit_params_max_hold(cfg: Settings) -> int:
+    return cfg.trail_max_hold if cfg.exit_mode == "trail" else cfg.journal_max_hold
+
+
 def exit_plan(cfg: Settings) -> str:
     parts = []
     if cfg.exit_mode == "trail":
@@ -153,7 +157,8 @@ def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: 
             shadows.append((_make_signal(ticker, market, last, direction, float(last["score"]), cfg, fx, risk_pct, m_ok),
                             "score"))
             continue
-        q = riskguard.quality_check(float(last["adx"]), float(last["atr"]), float(last["Close"]), direction, cfg, m_ok)
+        q = riskguard.quality_check(float(last["adx"]), float(last["atr"]), float(last["Close"]), direction, cfg, m_ok,
+                                    float(last.get("weekly", np.nan)))
         if q is None and (market, direction) in blocked:
             q = ("sito", f"sito zablokowało {direction} na tym rynku (seria strat)")
         if q:
@@ -167,6 +172,24 @@ def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: 
 
     candidates.sort(key=lambda c: abs(c[2]["score"]), reverse=True)
     candidates = candidates[: cfg.max_signals * 2]
+
+    # --- wyniki kwartalne: bez wejść tuż przed publikacją (luka cenowa przeskakuje przez Stop Loss) ---
+    earn: dict[str, str | None] = {}
+    if cfg.earnings_filter and candidates:
+        try:
+            earn = events.earnings_dates(cfg, [c[0] for c in candidates])
+        except Exception:  # noqa: BLE001 - kalendarz nie może zatrzymać skanu
+            log.exception("Kalendarz wyników")
+        kept_c = []
+        for c in candidates:
+            why = events.earnings_block(cfg, earn.get(c[0]))
+            if why:
+                skipped.append((c[0], why))
+                shadows.append((_make_signal(c[0], c[1], c[2], c[3], float(c[2]["score"]), cfg, fx, risk_pct, c[4]),
+                                "earnings"))
+                continue
+            kept_c.append(c)
+        candidates = kept_c
 
     # --- sytuacja na świecie (raz na skan) ---
     market_sent = sentiment.NEUTRAL
@@ -230,8 +253,29 @@ def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: 
         signals.sort(key=lambda x: (x.ml_prob or 0, abs(x.final_score)), reverse=True)
     else:
         signals.sort(key=lambda x: abs(x.final_score), reverse=True)
+    # --- wielkość pozycji wg jakości sygnału (mocny = więcej, słabszy = mniej) ---
+    for sig in signals:
+        q_mult, why = riskguard.quality_multiplier(sig.final_score, cfg, sig.ml_prob, model)
+        if q_mult != 1.0:
+            rate = fx.get(sig.market, 1.0)
+            sig.position_size, sig.risk_amount = risk.position_size(cfg.account_size, risk_pct * q_mult,
+                                                                    sig.price * rate, sig.stop_loss * rate)
+            sig.reasons.append(f"wielkość pozycji ×{q_mult:g} ({why})")
+        sig.risk_mult = q_mult
+        sig.hold = hold.text(hold.estimate(cfg, sig.market, sig.direction, sig.final_score),
+                             exit_params_max_hold(cfg))
+        if earn.get(sig.ticker):
+            n = events.days_to(earn[sig.ticker])
+            if n is not None and 0 <= n <= 30:
+                sig.reasons.append(f"wyniki kwartalne {earn[sig.ticker]} (za {n} dni) - przed nimi rozważ zamknięcie")
     by_ticker = {x.ticker: x for x in signals}
-    signals, full = riskguard.select(signals[: cfg.max_signals], book, cfg)
+    sect: dict[str, str | None] = {}
+    if cfg.max_per_sector and signals:
+        try:
+            sect = events.sectors(cfg, [x.ticker for x in signals[: cfg.max_signals]] + [t for t, _, _ in book.open])
+        except Exception:  # noqa: BLE001
+            log.exception("Sektory spółek")
+    signals, full = riskguard.select(signals[: cfg.max_signals], book, cfg, sect)
     skipped += full
     shadows += [(by_ticker[t], "limit") for t, why in full if t in by_ticker and why != "już jest w portfelu"]
     note = riskguard.portfolio_line(book, len(signals), cfg, risk_pct)

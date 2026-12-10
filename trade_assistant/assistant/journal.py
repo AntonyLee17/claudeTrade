@@ -80,11 +80,16 @@ class Entry:
 
 class Journal:
     def __init__(self, path: str | Path, max_hold: int = 20, cost_pct: float = 0.2, exit_mode: str = "fixed",
-                 trail_atr: float = 3.0, thesis_exit: bool = False, trail_max_hold: int = 60):
+                 trail_atr: float = 3.0, thesis_exit: bool = False, trail_max_hold: int = 60,
+                 costs: dict[str, float] | None = None, partial_today: bool = False):
         self.path = Path(path)
         self.max_hold = max_hold
         self.exit_mode, self.trail_atr, self.thesis_exit, self.trail_max_hold = exit_mode, trail_atr, thesis_exit, trail_max_hold
         self.cost_pct = cost_pct
+        self.costs = costs  # koszty wg rynku (us/pl/de) - gdy brak, jeden cost_pct dla wszystkich
+        # rozliczanie w trakcie sesji: dzisiejsza świeca jeszcze się tworzy - trailing stop, wyjście przy zepsutej
+        # tezie i limit czasu liczymy tylko z zamkniętych świec, a dzisiaj sprawdzamy jedynie trafienie SL/TP
+        self.partial_today = partial_today
         self.entries: list[Entry] = []
         if self.path.exists():
             self._load()
@@ -173,9 +178,33 @@ class Journal:
         e.status = "OTWARTA"
         e.last_price = round(float(c[-1]), 4)
         hold = self.trail_max_hold if trail else self.max_hold
-        price, reason, j, stop = exit_path(o, h, l, c, start, s, e.entry_price, e.stop_loss,
-                                           None if trail else e.take_profit, e.risk, hold, atr, regime,
-                                           self.trail_atr if trail else 0.0, self.thesis_exit)
+        tp = None if trail else e.take_profit
+        n = len(c)
+        live = self.partial_today and dates[-1] == pd.Timestamp.now().strftime("%Y-%m-%d") and n - 1 >= start
+        if live:
+            n_full = n - 1  # bez dzisiejszej, niedokończonej świecy
+            if n_full > start:
+                price, reason, j, stop = exit_path(o[:n_full], h[:n_full], l[:n_full], c[:n_full], start, s,
+                                                   e.entry_price, e.stop_loss, tp, e.risk, hold,
+                                                   None if atr is None else atr[:n_full],
+                                                   None if regime is None else regime[:n_full],
+                                                   self.trail_atr if trail else 0.0, self.thesis_exit)
+            else:
+                price, reason, j, stop = None, "open", start, e.stop_loss
+            if price is None:
+                k = n - 1
+                if reason == "TEZA_JUTRO":  # teza zepsuła się na wczorajszym zamknięciu: wyjście na dzisiejszym otwarciu
+                    price, reason, j = float(o[k]), "TEZA", k
+                elif (l[k] <= stop) if s > 0 else (h[k] >= stop):
+                    price = min(o[k], stop) if s > 0 else max(o[k], stop)
+                    reason, j = ("SL" if stop == e.stop_loss else "TRAIL"), k
+                elif tp is not None and ((h[k] >= tp) if s > 0 else (l[k] <= tp)):
+                    price, reason, j = (max(o[k], tp) if s > 0 else min(o[k], tp)), "TP", k
+                else:
+                    reason = "open"
+        else:
+            price, reason, j, stop = exit_path(o, h, l, c, start, s, e.entry_price, e.stop_loss, tp, e.risk, hold,
+                                               atr, regime, self.trail_atr if trail else 0.0, self.thesis_exit)
         e.sessions = min(len(c) - start, hold)
         e.current_stop = round(float(stop), 4)
         e.note = "TEZA_JUTRO" if reason == "TEZA_JUTRO" else ""
@@ -187,9 +216,13 @@ class Journal:
         s = 1 if e.direction == "LONG" else -1
         e.status, e.exit_date, e.exit_price, e.sessions = status, date, round(float(price), 4), sessions
         move = s * (e.exit_price - e.entry_price)
-        cost = e.entry_price * self.cost_pct / 100
+        cp = self.cost_pct
+        if self.costs:
+            from .risk import market_key
+            cp = self.costs.get(market_key(e.market, e.ticker), cp)
+        cost = e.entry_price * cp / 100
         e.r_multiple = round((move - cost) / e.risk, 2) if e.risk else 0.0
-        e.pct = round(move / e.entry_price * 100 - self.cost_pct, 2)
+        e.pct = round(move / e.entry_price * 100 - cp, 2)
         return True
 
     # ---------------------------------------------------------------- statystyki

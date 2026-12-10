@@ -39,7 +39,7 @@ def market_allows(market: pd.DataFrame | None, direction: str, when=None) -> boo
 
 
 def quality_check(adx: float, atr: float, price: float, direction: str, cfg: Settings,
-                  market_ok: bool = True) -> tuple[str, str] | None:
+                  market_ok: bool = True, weekly: float | None = None) -> tuple[str, str] | None:
     """(kod, powód) odrzucenia albo None, gdy sygnał jest wystarczająco dobry.
     Kody: adx / stop / market - po nich sito (learning.py) uczy się, czy odrzucanie się opłaca."""
     if cfg.min_adx and not (adx >= cfg.min_adx):
@@ -49,13 +49,16 @@ def quality_check(adx: float, atr: float, price: float, direction: str, cfg: Set
         return "stop", f"za duża zmienność (stop {stop_pct:.1f}% > {cfg.max_stop_pct:g}%)"
     if cfg.market_filter and not market_ok:
         return "market", "indeks w bessie - bez LONG" if direction == "LONG" else "indeks w silnej hossie - bez SHORT"
+    if cfg.weekly_filter and weekly is not None and weekly == weekly and \
+            weekly != (1 if direction == "LONG" else -1):
+        return "weekly", "wykres tygodniowy nie potwierdza kierunku"
     return None
 
 
 def quality_reject(adx: float, atr: float, price: float, direction: str, cfg: Settings,
-                   market_ok: bool = True) -> str | None:
+                   market_ok: bool = True, weekly: float | None = None) -> str | None:
     """Sam powód odrzucenia (tekst) albo None."""
-    r = quality_check(adx, atr, price, direction, cfg, market_ok)
+    r = quality_check(adx, atr, price, direction, cfg, market_ok, weekly)
     return r[1] if r else None
 
 
@@ -94,9 +97,37 @@ def risk_multiplier(book: Book, cfg: Settings) -> tuple[float, str]:
     return 1.0, ""
 
 
-def select(signals: list, book: Book, cfg: Settings) -> tuple[list, list[tuple[str, str]]]:
+def quality_multiplier(score: float, cfg: Settings, ml_prob: float | None = None, model=None) -> tuple[float, str]:
+    """Wielkość pozycji wg jakości sygnału: 0.5-1.25 × zwykłego ryzyka.
+    Mocno nad progiem i wysoka szansa wg modelu ML = więcej; tuż nad progiem / niska szansa = mniej."""
+    if not cfg.quality_sizing:
+        return 1.0, ""
+    extra = abs(score) - cfg.signal_threshold
+    m, why = 1.0, []
+    if extra >= 15:
+        m, _ = 1.25, why.append("bardzo mocny sygnał")
+    elif extra < 5:
+        m, _ = 0.75, why.append("sygnał tuż nad progiem")
+    if model is not None and getattr(model, "use", False) and ml_prob is not None:
+        if ml_prob >= model.cut + 0.10:
+            m *= 1.2
+            why.append("wysoka szansa wg ML")
+        elif ml_prob < model.cut + 0.03:
+            m *= 0.8
+            why.append("szansa wg ML blisko progu")
+    m = float(min(1.25, max(0.5, round(m, 2))))
+    return m, ", ".join(why)
+
+
+def select(signals: list, book: Book, cfg: Settings, sectors: dict | None = None) -> tuple[list, list[tuple[str, str]]]:
     """Wybiera z posortowanych sygnałów te, które mieszczą się w limitach portfela.
+    sectors = {ticker: sektor} - limit MAX_PER_SECTOR pozycji z jednej branży.
     Zwraca (przyjęte, [(ticker, powód odrzucenia)])."""
+    sectors = sectors or {}
+    per_sector: dict[str, int] = {}
+    for t, _, _ in book.open:
+        if sectors.get(t):
+            per_sector[sectors[t]] = per_sector.get(sectors[t], 0) + 1
     taken, skipped = [], []
     held = {t for t, _, _ in book.open}
     n_open = len(book.open)
@@ -117,6 +148,9 @@ def select(signals: list, book: Book, cfg: Settings) -> tuple[list, list[tuple[s
             reason = f"już {cfg.max_per_market} pozycje na tym rynku"
         elif per_dir.get(s.direction, 0) >= cfg.max_same_direction:
             reason = f"już {cfg.max_same_direction} pozycje {s.direction}"
+        elif cfg.max_per_sector and sectors.get(s.ticker) and \
+                per_sector.get(sectors[s.ticker], 0) >= cfg.max_per_sector:
+            reason = f"już {cfg.max_per_sector} pozycje z sektora {sectors[s.ticker]}"
         else:
             taken.append(s)
             held.add(s.ticker)
@@ -124,6 +158,8 @@ def select(signals: list, book: Book, cfg: Settings) -> tuple[list, list[tuple[s
             new_today += 1
             per_market[s.market] = per_market.get(s.market, 0) + 1
             per_dir[s.direction] = per_dir.get(s.direction, 0) + 1
+            if sectors.get(s.ticker):
+                per_sector[sectors[s.ticker]] = per_sector.get(sectors[s.ticker], 0) + 1
             continue
         skipped.append((s.ticker, reason))
     return taken, skipped

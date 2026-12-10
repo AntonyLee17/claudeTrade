@@ -37,7 +37,8 @@ NAMES = {"score": "próg oceny", "adx": "minimalny ADX", "stop": "maks. odległo
          "market": "filtr kierunku rynku"}
 CODE_NAMES = {"score": "za niska ocena", "adx": "słaby trend", "stop": "za duża zmienność",
               "market": "pod prąd indeksu", "news": "newsy przeciw", "limit": "limity portfela",
-              "sito": "grupa zablokowana przez sito", "ml": "za mała szansa wg modelu ML"}
+              "sito": "grupa zablokowana przez sito", "ml": "za mała szansa wg modelu ML",
+              "earnings": "tuż przed wynikami kwartalnymi", "weekly": "brak potwierdzenia tygodniowego"}
 
 MIN_SHADOWS = 20  # tyle rozliczonych cieni danego filtra, zanim go poluzujemy
 MIN_EDGE = 15  # tyle słabych transakcji tuż nad progiem, zanim go zaostrzymy
@@ -118,7 +119,6 @@ def learn(cfg: Settings, positions, shadows, today: str | None = None) -> tuple[
         return [e for e in items if (e.signal_date or "") >= start]
 
     def change(key: str, new, why: str):
-        nonlocal changes
         attr = KNOBS[key][0] if key in KNOBS else "market_filter"
         old = getattr(eff, attr)
         values[attr] = new

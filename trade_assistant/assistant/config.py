@@ -85,6 +85,19 @@ class Settings:
     ml: bool = _env("ML", True)
     ml_period: str = _env("ML_PERIOD", "5y")  # ile historii do nauki
     ml_retrain_days: int = _env("ML_RETRAIN_DAYS", 7)
+    # --- Wyniki kwartalne, sektory, wielkość pozycji, trend tygodniowy, raport ---
+    earnings_filter: bool = _env("EARNINGS_FILTER", True)  # bez wejść tuż przed wynikami (luka przez SL)
+    earnings_block_days: int = _env("EARNINGS_BLOCK_DAYS", 5)  # ile dni przed wynikami nie wchodzić
+    earnings_warn_days: int = _env("EARNINGS_WARN_DAYS", 2)  # ostrzeżenie dla otwartej pozycji
+    max_per_sector: int = _env("MAX_PER_SECTOR", 2)  # 0 = bez limitu
+    quality_sizing: bool = _env("QUALITY_SIZING", True)  # mocny sygnał = większe ryzyko, słabszy = mniejsze
+    weekly_filter: bool = _env("WEEKLY_FILTER", False)  # LONG/SHORT tylko zgodnie z trendem tygodniowym (sito włącza samo)
+    weekly_report: bool = _env("WEEKLY_REPORT", True)  # raport tygodnia w piątek wieczorem
+    # --- Koszty transakcji w XTB (% wartości pozycji, wejście + wyjście razem) ---
+    # konto w PLN: akcje z USA/Niemiec = przewalutowanie ok. 0,5% w każdą stronę + spread
+    cost_pl: float = _env("COST_PL", 0.2)
+    cost_us: float = _env("COST_US", 1.2)
+    cost_de: float = _env("COST_DE", 1.2)
     # --- Ceny na żywo co do sekundy (spółki z USA, assistant/live.py) - darmowy klucz z finnhub.io ---
     finnhub_key: str = _env("FINNHUB_KEY", "")
     live_alerts: bool = _env("LIVE_ALERTS", True)  # Telegram od razu, gdy cena dotknie SL/TP otwartej pozycji
@@ -92,7 +105,6 @@ class Settings:
     backup: bool = _env("BACKUP", True)
     backup_dir: str = _env("BACKUP_DIR", "")  # puste = OneDrive\claudeTrade_kopie albo Dokumenty\claudeTrade_kopie
     backup_keep: int = _env("BACKUP_KEEP", 30)  # ile ostatnich dziennych kopii trzymać
-    learning_dummy_end: bool = False  # (pole techniczne, nieużywane)  # uczące się sito: progi same się dostosowują (assistant/learning.py)
 
     # --- Newsy / sentyment ---
     use_news: bool = _env("USE_NEWS", True)
