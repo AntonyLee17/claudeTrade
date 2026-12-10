@@ -249,6 +249,7 @@ async function tick() {
       const r = (e.dataset.d === "LONG" ? 1 : -1) * (v.price - +e.dataset.e) / +e.dataset.risk;
       e.textContent = (r > 0 ? "+" : "") + fmt(r) + " R"; e.className = "num " + cls(r);
     });
+    for (const fn of liveCharts.get(t) || []) fn(v.price);
     document.querySelectorAll(`[data-b="${t}"]`).forEach(e => {
       e.replaceChildren(bar(progressJs(e.dataset.d, +e.dataset.e, +e.dataset.sl, +e.dataset.tp, v.price)));
     });
@@ -418,6 +419,9 @@ function niceTicks(lo, hi, n = 5) {
 }
 function volFmt(v) { return v >= 1e9 ? fmt(v / 1e9, 1) + " mld" : v >= 1e6 ? fmt(v / 1e6, 1) + " mln" : v >= 1e3 ? fmt(v / 1e3, 0) + " tys." : fmt(v, 0); }
 
+// otwarte wykresy: ticker -> zestaw funkcji, które dopisują cenę na żywo do ostatniej świecy
+const liveCharts = new Map();
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 function chartBox(ticker, levels) {
   const box = el("div", {class: "chartbox"});
   const rngWrap = el("span", {class: "rng"});
@@ -463,6 +467,25 @@ function chartBox(ticker, levels) {
     } catch (e) { area.replaceChildren(el("div", {class: "msg"}, "Nie udało się pobrać wykresu.")); }
   }
   load(current);
+  // cena na żywo (USA, co 2 s): aktualizuje dzisiejszą świecę, a gdy jej jeszcze nie ma - dokłada nową
+  function applyLive(price) {
+    if (!lastData || !lastData.rows.length || !price) return;
+    const rows = lastData.rows, last = rows[rows.length - 1], today = todayStr();
+    if (last[0] === today) {
+      if (last[4] === price) return;
+      last[4] = price; last[2] = Math.max(last[2], price); last[3] = Math.min(last[3], price);
+    } else if (last[0] < today) {
+      rows.push([today, price, price, price, price, 0, ...last.slice(6)]);
+    } else return;
+    render();
+  }
+  if (!liveCharts.has(ticker)) liveCharts.set(ticker, new Set());
+  liveCharts.get(ticker).add(applyLive);
+  // pozostałe rynki (Yahoo): świeże świece co minutę, dopóki wykres jest otwarty
+  const timer = setInterval(() => {
+    if (!box.isConnected) { clearInterval(timer); liveCharts.get(ticker)?.delete(applyLive); return; }
+    if (!document.hidden) load(current);
+  }, 60000);
   box.onclick = ev => ev.stopPropagation();
   return box;
 }

@@ -252,7 +252,7 @@ w osobnym oknie, jak aplikację. Jeśli bot nie działa, ikona najpierw go uruch
 - **okno rozmowy**, które działa jak czat w Telegramie.
 
 Panel działa pod adresem `http://127.0.0.1:8765` i jest dostępny tylko z tego komputera.
-Odświeża się co 30 s, a ceny co 5 min (Yahoo, opóźnienie ok. 15 min). Port zmienisz w `.env`: `DASHBOARD_PORT`.
+Odświeża się co 30 s, a ceny i otwarte wykresy co minutę (Yahoo, opóźnienie ok. 15 min); spółki z USA z kluczem Finnhub na żywo, także ostatnia świeca na wykresie. Port zmienisz w `.env`: `DASHBOARD_PORT`.
 
 **Bez okna konsoli.** Ikona uruchamia `assets/claudeTrade.vbs` przez `wscript.exe`: bot startuje w tle i nie widać
 żadnego czarnego okna. Wyłączasz go przyciskiem **⏻** w prawym górnym rogu panelu. Błędy bot zapisuje w `output/bot.log`.
@@ -271,7 +271,7 @@ Aktualizacja **nie rusza** Twojego `.env`, dziennika ani folderu `output/`. Wył
 
 ## Ceny na żywo (USA)
 
-Domyślnie ceny w panelu są z Yahoo (opóźnienie ok. 15 min, odświeżane co 5 min). Z darmowym kluczem z
+Domyślnie ceny w panelu są z Yahoo (opóźnienie ok. 15 min, odświeżane co minutę). Z darmowym kluczem z
 [finnhub.io](https://finnhub.io) (`FINNHUB_KEY` w `.env`) ceny **spółek z USA** płyną co do sekundy:
 
 - w panelu przy cenie świeci zielona kropka, a cena, wynik w R i pasek postępu zmieniają się co 2 s;
