@@ -84,3 +84,17 @@ def test_poll_only_own_chat_and_fresh_messages(tmp_path, monkeypatch):
     assert bot.poll() == 1 and handled == ["/pomoc"]
     assert bot._offset() == 13  # kolejne wywołanie nie pobierze tych samych wiadomości
     assert calls[0]["offset"] == 0 and calls[0]["timeout"] == 0
+
+
+def test_update_now(monkeypatch):
+    import update
+    from assistant import telegram_bot as tb
+    from assistant.config import Settings
+    out, calls = [], []
+    monkeypatch.setattr(tb, "RESTART_FOR_UPDATE", lambda sha: calls.append(sha))
+    monkeypatch.setattr(update, "update_available", lambda: None)
+    tb.handle("/aktualizuj", Settings(), None, out.append)
+    assert "najnowszą" in out[-1] and not calls
+    monkeypatch.setattr(update, "update_available", lambda: "abcdef1234")
+    tb.handle("aktualizuj", Settings(), None, out.append)
+    assert calls == ["abcdef1234"] and "abcdef1" in out[-1]

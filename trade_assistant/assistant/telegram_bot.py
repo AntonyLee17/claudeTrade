@@ -70,6 +70,7 @@ Skróty (działają też bez Claude):
 /wyniki - dziennik: ile zarobiły wysłane sygnały
 /porownanie 5y - test: czy filtr trendu i Ichimoku poprawiają wyniki
 /nowa - zacznij rozmowę od nowa
+/aktualizuj - pobierz nową wersję bota od razu
 /pomoc - ta lista
 
 Możesz też napisać samą nazwę: NVDA, orlen, cd projekt, rheinmetall.
@@ -238,6 +239,28 @@ def scan_market(market: str, cfg: Settings, analyst) -> str:
 
 
 # ------------------------------------------------------------------ obsługa wiadomości
+# ustawiane przez main.py w trybie serve: funkcja(sha) -> restart z aktualizacją (False = trwa skan)
+RESTART_FOR_UPDATE = None
+
+
+def update_now(reply) -> None:
+    """Sprawdza od razu, czy jest nowa wersja, i jeśli jest - restartuje bota z aktualizacją."""
+    import update
+
+    if RESTART_FOR_UPDATE is None:
+        reply("Aktualizacja na żądanie działa, gdy bot jest uruchomiony na komputerze (ikona claudeTrade).")
+        return
+    update.LAST_ERROR = ""
+    sha = update.update_available()
+    if not sha:
+        err = update.LAST_ERROR
+        reply(f"⚠️ Nie udało się sprawdzić wersji: {err}" if err else "✅ Masz najnowszą wersję bota.")
+        return
+    reply(f"🔄 Jest nowa wersja ({sha[:7]}) - pobieram i uruchamiam się ponownie, wracam za ok. minutę.")
+    if RESTART_FOR_UPDATE(sha) is False:
+        reply("⏳ Trwa wieczorny skan - zaktualizuję się zaraz po nim.")
+
+
 def handle(text: str, cfg: Settings, analyst, reply, chat=None) -> None:
     """Rozpoznaje komendę i wysyła odpowiedź funkcją reply(text).
     Zwykłe wiadomości (bez "/") idą do rozmowy z Claude (chat.ChatAgent), jeśli jest dostępny."""
@@ -247,6 +270,9 @@ def handle(text: str, cfg: Settings, analyst, reply, chat=None) -> None:
 
     if cmd in ("/start", "/pomoc", "/help"):
         reply(HELP)
+        return
+    if cmd in ("/aktualizuj", "/update") or text.lower().strip(" !.") in ("aktualizuj", "zaktualizuj się", "zaktualizuj sie"):
+        update_now(reply)
         return
     if cmd == "/nowa":
         if chat is not None:
