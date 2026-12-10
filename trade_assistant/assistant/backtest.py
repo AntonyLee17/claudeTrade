@@ -128,7 +128,7 @@ def backtest_ticker(ticker: str, df: pd.DataFrame, cfg: Settings, bench_ret60: p
             i += 1
             continue
         m_ok = True if mk is None else bool(long_ok[i] if direction == "LONG" else short_ok[i])
-        if riskguard.quality_reject(adx[i], atr[i], c[i], direction, cfg, m_ok, weekly[i]):
+        if riskguard.quality_reject(adx[i], atr[i], c[i], direction, cfg, m_ok, weekly[i], cost_pct):
             i += 1
             continue
         s = 1 if direction == "LONG" else -1

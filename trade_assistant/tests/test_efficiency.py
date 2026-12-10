@@ -233,3 +233,47 @@ def test_dataset_stale(tmp_path):
     assert not ml.dataset_stale(c)
     c.cost_us = 0.2
     assert ml.dataset_stale(c)
+
+
+# ------------------------------------------------------------------ filtr kosztów
+def test_cost_filter():
+    c = cfg(max_cost_r=0.2)
+    # stop 1.5 x ATR 2 = 3% ceny: USA 1.2% -> 0.4 R (odrzucony), GPW 0.2% -> 0.07 R (ok)
+    q = riskguard.quality_check(30, 2, 100, "LONG", c, True, None, risk.cost_pct(c, "us"))
+    assert q[0] == "cost" and "0.40 R" in q[1]
+    assert riskguard.quality_check(30, 2, 100, "LONG", c, True, None, risk.cost_pct(c, "pl")) is None
+    # szeroki stop (zmienna spółka): ten sam koszt to mniejszy ułamek ryzyka
+    assert riskguard.quality_check(30, 5, 100, "LONG", c, True, None, risk.cost_pct(c, "us")) is None
+    c.max_cost_r = 0
+    assert riskguard.quality_check(30, 2, 100, "LONG", c, True, None, 1.2) is None
+
+
+def test_scan_cost_filter(monkeypatch):
+    frames = {"UPCO": with_breakout(make_df(0.004, seed=1), 1), "SPY": make_df(0.0005, seed=4)}
+    monkeypatch.setattr(scanner, "build_universe", lambda m, e: {"UPCO": "us"})
+    res = scanner.scan(cfg(min_avg_turnover=0, max_cost_r=0.1), frames=frames)
+    assert res.signals == [] and [code for _, code in res.shadows] == ["cost"]
+    res = scanner.scan(cfg(min_avg_turnover=0, max_cost_r=0), frames=frames)
+    assert any(r.startswith("koszt XTB ~") for r in res.signals[0].reasons)
+
+
+def test_bootstrap_cost_knob(tmp_path):
+    from assistant import learning
+    rng = np.random.default_rng(0)
+    n = 2000
+    stop_like = rng.uniform(0.8, 4, n)  # "zmienność" = ATR% ; stop = 1.5x
+    market = np.where(rng.random(n) < 0.5, "us", "pl")
+    cost = np.where(market == "us", 1.2, 0.2)
+    costr = cost / (stop_like * 1.5)
+    r = rng.normal(0.15, 1, n) - costr * 2  # drogie transakcje wyraźnie gorsze
+    hist = pd.DataFrame({"date": pd.date_range("2020-01-01", periods=n, freq="D").astype(str), "market": market,
+                         "abs_score": 80, "r": r, "adx": 0.8, "zmienność": stop_like, "zgodny_z_rynkiem": 1.0})
+    c = Settings()
+    c.output_dir, c.max_cost_r = str(tmp_path), 0
+    vals, changes = learning.bootstrap(c, hist)
+    assert 0 < vals.get("max_cost_r", 0) <= 0.4, changes
+    # stary start na historii (wersja 1) uruchamia się jeszcze raz
+    learning.save_state(c, {"bootstrap": "2026-01-01"})
+    assert learning.apply_bootstrap(c, hist)
+    assert learning.load_state(c)["bootstrap_v"] == learning.BOOT_VERSION
+    assert learning.apply_bootstrap(c, hist) == []

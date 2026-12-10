@@ -218,6 +218,26 @@ def _choose_cut(p: np.ndarray, r: np.ndarray, min_share: float = 0.15) -> float:
     return best
 
 
+def filter_mask(data: pd.DataFrame, cfg: Settings) -> np.ndarray:
+    """Które przykłady przeszłyby filtry bota (próg oceny, ADX, stop, kierunek rynku, koszty XTB) -
+    model ocenia się na tych samych sygnałach, które bot naprawdę by rozważał."""
+    from .risk import cost_pct
+
+    n = len(data)
+    m = data["abs_score"].to_numpy(dtype=float) >= cfg.signal_threshold
+    if "adx" in data:
+        m &= data["adx"].to_numpy(dtype=float) * 50 >= cfg.min_adx
+    if "zmienność" in data:
+        stop = data["zmienność"].to_numpy(dtype=float) * cfg.atr_stop_mult
+        m &= stop <= cfg.max_stop_pct
+        if cfg.max_cost_r and "market" in data:
+            cost = np.array([cost_pct(cfg, str(x)) for x in data["market"]], dtype=float)
+            m &= cost <= cfg.max_cost_r * np.where(stop > 0, stop, np.inf)
+    if cfg.market_filter and "zgodny_z_rynkiem" in data:
+        m &= data["zgodny_z_rynkiem"].to_numpy(dtype=float) > 0.5
+    return m if len(m) == n else np.ones(n, dtype=bool)
+
+
 def train(data: pd.DataFrame, cfg: Settings, weights: np.ndarray | None = None) -> Model:
     """Uczenie z walidacją chronologiczną. Zwraca model (use=True tylko, gdy przeszedł test)."""
     order = np.argsort(data["date"].astype(str).to_numpy(), kind="stable")
@@ -238,10 +258,14 @@ def train(data: pd.DataFrame, cfg: Settings, weights: np.ndarray | None = None) 
     cut = 0.0
     if tr.sum() >= 200 and va.sum() >= 60 and te.sum() >= 80:
         m = fit(X[tr], y[tr], w_all[tr])
-        cut = _choose_cut(m.prob(X[va]), r[va])
+        fm = filter_mask(data, cfg)  # model działa tylko na sygnałach, które przeszły filtry bota
+        va_f = va & fm if (va & fm).sum() >= 30 else va
+        cut = _choose_cut(m.prob(X[va_f]), r[va_f])
         p_te = m.prob(X[te])
-        sel = p_te >= cut
-        base_mask = data.loc[te, "abs_score"].to_numpy() >= cfg.signal_threshold  # co wzięłaby obecna strategia
+        base_mask = fm[te]  # co wzięłaby obecna strategia (próg + filtry jakości + koszty)
+        if not base_mask.any():
+            base_mask = data.loc[te, "abs_score"].to_numpy() >= cfg.signal_threshold
+        sel = (p_te >= cut) & base_mask
         base_r = float(r[te][base_mask].mean()) if base_mask.any() else float(r[te].mean())
         sel_r = float(r[te][sel].mean()) if sel.any() else float("nan")
         metrics.update({
@@ -334,7 +358,7 @@ def describe(cfg: Settings, model: Model | None = None) -> str:
     if "auc_test" in mt:
         lines += [
             "Test na najnowszych danych, których model nie widział:",
-            f"• obecna strategia: {mt['strategia_n']} transakcji, średnio {mt['strategia_R']:+.3f} R",
+            f"• obecna strategia (z filtrami i kosztami): {mt['strategia_n']} transakcji, średnio {mt['strategia_R']:+.3f} R",
             f"• sygnały wybrane przez model: {mt['model_n']} transakcji, średnio "
             f"{mt['model_R']:+.3f} R" + (f", trafność {mt['trafnosc_model_%']}%" if mt.get('trafnosc_model_%') else "")
             if mt.get("model_R") is not None else "• model nie wybrał żadnych sygnałów",
