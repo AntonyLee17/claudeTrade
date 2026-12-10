@@ -328,7 +328,7 @@ function renderStats(s) {
   const c = $("closed"); c.replaceChildren();
   if (!s.closed.length) { c.append(el("div", {class: "empty"}, "Jeszcze żadna pozycja się nie zamknęła.")); return; }
   const t = table(["Zamknięta", "Spółka", "", "Jak", "Wynik"], [4]);
-  const how = {TP: "take profit", SL: "stop loss", CZAS: "limit czasu"};
+  const how = {TP: "take profit", SL: "stop loss", CZAS: "limit czasu", TRAIL: "trailing stop", TEZA: "zepsuta teza"};
   for (const x of s.closed) {
     t.append(el("tr", {}, el("td", {class: "muted"}, x.exit_date), el("td", {class: "tk"}, x.ticker),
       el("td", {}, dir(x.direction)), el("td", {class: "muted"}, how[x.status] || x.status),
