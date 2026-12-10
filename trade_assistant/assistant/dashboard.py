@@ -138,6 +138,16 @@ class App:
             n += 1
             time.sleep(PRICE_REFRESH_SEC)
 
+    def _hold(self, e) -> dict:
+        """Przewidywany czas trzymania otwartej pozycji: mediana i zakres z historii podobnych sygnałów."""
+        from . import hold
+        from .scanner import exit_params_max_hold
+
+        eff = learning.effective(self.cfg)
+        est = hold.estimate(eff, e.market, e.direction, e.score)
+        return {"hold": hold.text(est, exit_params_max_hold(eff)), "hold_med": est["med"] if est else None,
+                "hold_hi": est["hi"] if est else None}
+
     def live_status(self) -> str:
         if self.live is None:
             return ""
@@ -164,7 +174,7 @@ class App:
             price = live.get("price")
             signals.append({**{k: s.get(k) for k in ("ticker", "market", "direction", "final_score", "price",
                                                      "stop_loss", "take_profit", "position_size", "risk_amount",
-                                                     "reasons", "news_summary", "rsi")},
+                                                     "reasons", "news_summary", "rsi", "hold")},
                             "live": price, "change_pct": live.get("change_pct"), "rt": bool(live.get("rt")),
                             "regime": self.regimes.get(s["ticker"], s.get("regime", 0)),
                             "progress": _progress(s["direction"], s["price"], s["stop_loss"], s["take_profit"], price)})
@@ -184,6 +194,7 @@ class App:
                                       "signal_date": e.signal_date, "entry": ref, "stop_loss": stop_now,
                                       "note": "zamknij na otwarciu - trend odwrócił się" if e.note == "TEZA_JUTRO" else "",
                                       "take_profit": e.take_profit, "live": price, "sessions": e.sessions,
+                                      **self._hold(e),
                                       "change_pct": live.get("change_pct"), "rt": bool(live.get("rt")),
                                       "risk": risk, "first_stop": e.stop_loss,
                                       "regime": self.regimes.get(e.ticker),

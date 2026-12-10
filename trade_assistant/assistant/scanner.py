@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import data, events, journal, learning, ml, news, risk, riskguard, sentiment, verify
+from . import data, events, hold, journal, learning, ml, news, risk, riskguard, sentiment, verify
 from .config import Settings
 from .signals import Signal, direction_from_score, explain, score_frame
 from .universe import BENCHMARKS, build_universe
@@ -91,6 +91,10 @@ def _make_signal(ticker: str, market: str, last: pd.Series, direction: str, fina
         features=ml.directed(ml.raw_from_row(last), direction, market_ok).tolist(),
         exit_plan=exit_plan(cfg),
     )
+
+
+def exit_params_max_hold(cfg: Settings) -> int:
+    return cfg.trail_max_hold if cfg.exit_mode == "trail" else cfg.journal_max_hold
 
 
 def exit_plan(cfg: Settings) -> str:
@@ -258,6 +262,8 @@ def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: 
                                                                     sig.price * rate, sig.stop_loss * rate)
             sig.reasons.append(f"wielkość pozycji ×{q_mult:g} ({why})")
         sig.risk_mult = q_mult
+        sig.hold = hold.text(hold.estimate(cfg, sig.market, sig.direction, sig.final_score),
+                             exit_params_max_hold(cfg))
         if earn.get(sig.ticker):
             n = events.days_to(earn[sig.ticker])
             if n is not None and 0 <= n <= 30:

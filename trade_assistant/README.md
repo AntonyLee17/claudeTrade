@@ -281,6 +281,9 @@ Aktualizacja **nie rusza** Twojego `.env`, dziennika ani folderu `output/`. Wył
   sygnał tuż nad progiem 0,5–0,75× (`QUALITY_SIZING`). Powód widać w uzasadnieniu sygnału.
 - **Potwierdzenie tygodniowe.** Filtr „LONG tylko w trendzie wzrostowym na wykresie tygodniowym” (i odwrotnie dla SHORT).
   Bot co tydzień sprawdza go na historii i włącza tylko wtedy, gdy stabilnie poprawia wynik w obu połowach okresu.
+- **Przewidywany czas trzymania.** Przy każdym sygnale i otwartej pozycji bot podaje, ile sesji zwykle trwały
+  podobne pozycje w historii (ten sam rynek, kierunek i podobna siła sygnału): typowy zakres, mediana i limit czasu.
+  W panelu przy pozycji widać np. „3 z ~9 ses.”.
 - **Raport tygodnia.** W piątek po wieczornym skanie bot wysyła podsumowanie: wynik tygodnia, najlepsza i najgorsza
   pozycja, co zmieniło sito, stan modelu ML. Na żądanie: `/raport`.
 

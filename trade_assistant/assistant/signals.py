@@ -129,6 +129,7 @@ class Signal:
     market_ok: bool = True  # kierunek zgodny z indeksem (riskguard.market_trend)
     features: list[float] = field(default_factory=list)  # cechy dla modelu ML (ml.FEATURES)
     ml_prob: float | None = None  # szansa zysku wg modelu ML
+    hold: str = ""  # przewidywany czas trzymania (assistant/hold.py)
     risk_mult: float = 1.0  # wielkość pozycji wg jakości sygnału (× zwykłego ryzyka)
     exit_plan: str = ""  # jak wychodzić z pozycji (trailing stop / wyjście przy zepsutej tezie)
 

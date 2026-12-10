@@ -27,6 +27,8 @@ def format_signal(s: Signal) -> str:
         else f"   Cena {s.price} {cur} | SL {s.stop_loss} | cel orientacyjny {s.take_profit} (bez zlecenia TP)",
         f"   Pozycja: {s.position_size} szt. (ryzyko ~{s.risk_amount:.0f} PLN) | RSI {s.rsi} | ADX {s.adx}",
     ]
+    if s.hold:
+        lines.append(f"   ⏳ Przewidywany czas: {s.hold}")
     if s.regime:
         lines.append(f"   Trend: {regime_label(s.regime)}")
     if s.exit_plan:

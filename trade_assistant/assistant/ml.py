@@ -117,10 +117,11 @@ def build_dataset(frames: dict[str, pd.DataFrame], universe: dict[str, str], ben
                 m_ok = True if pd.isna(v) else bool(v)
             _, _, j, r, _ = simulate_exit(o, h, l, c, i, s, atr[i] * cfg.atr_stop_mult, cfg.reward_risk,
                                           hold, cp, atr, reg, ep["trail_atr"], ep["thesis"])
-            rows.append([str(d.index[i].date()), ticker, m, direction, abs(score[i]), r,
+            rows.append([str(d.index[i].date()), ticker, m, direction, abs(score[i]), r, j - i,
                          *directed(raw.iloc[i], direction, m_ok)])
             i = j + 1
-    return pd.DataFrame(rows, columns=["date", "ticker", "market", "direction", "abs_score", "r", *FEATURES])
+    # sesje = ile sesji trwała pozycja (do przewidywanego czasu trzymania, assistant/hold.py)
+    return pd.DataFrame(rows, columns=["date", "ticker", "market", "direction", "abs_score", "r", "sesje", *FEATURES])
 
 
 def live_dataset(entries) -> pd.DataFrame:
@@ -346,7 +347,7 @@ def describe(cfg: Settings, model: Model | None = None) -> str:
 
 
 # ------------------------------------------------------------------ pełny cykl treningu
-DATASET_VERSION = 2  # 2: koszty XTB wg rynku, potwierdzenie tygodniowe
+DATASET_VERSION = 3  # 2: koszty XTB wg rynku, potwierdzenie tygodniowe; 3: długość pozycji (sesje)
 
 
 def dataset_signature(cfg: Settings) -> dict:

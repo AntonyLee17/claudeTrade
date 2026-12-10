@@ -149,3 +149,30 @@ def test_weekly_report(tmp_path):
     assert not report.due(datetime(2026, 12, 11, 20, 0), "", "22:40")
     assert not report.due(datetime(2026, 12, 9, 23, 30), "", "22:40")
     assert report.due(datetime(2026, 12, 12, 10, 0), "", "22:40")
+
+
+# ------------------------------------------------------------------ czas trzymania pozycji
+def test_hold_estimate(tmp_path):
+    from assistant import hold, ml, notifier
+    from assistant.signals import Signal
+
+    c = Settings()
+    c.output_dir = str(tmp_path)
+    assert hold.estimate(c, "us", "LONG", 70) is None
+    assert "do 20 sesji" in hold.text(None, 20)
+    rng = np.random.default_rng(0)
+    n = 200
+    pd.DataFrame({"date": "2025-01-01", "ticker": "X", "market": ["us_full"] * n, "direction": "LONG",
+                  "abs_score": rng.uniform(60, 90, n), "r": 0.1, "sesje": rng.integers(3, 15, n)}).to_csv(
+        tmp_path / "ml_dane.csv", index=False)
+    est = hold.estimate(c, "us", "LONG", 72)
+    assert est and 3 <= est["lo"] <= est["med"] <= est["hi"] <= 15 and est["zrodlo"] == "historia"
+    assert hold.estimate(c, "pl", "SHORT", 72)["n"] >= 30  # za mało danych dla PL - szerszy zbiór
+    t = hold.text(est, 20)
+    assert t.startswith("zwykle") and "maks. 20" in t
+    s = Signal("AAA", "us", "LONG", 70, 72, 100, 95, 110, 3.3, 60, 30, 1, 100, "2026-12-01", hold=t)
+    assert "⏳ Przewidywany czas: zwykle" in notifier.format_signal(s)
+    # zbiór ML zapisuje długość pozycji
+    frames = {"UPCO": make_df(0.003, n=500, seed=5)}
+    data = ml.build_dataset(frames, {"UPCO": "us"}, {}, cfg(min_avg_turnover=0))
+    assert "sesje" in data.columns and (data["sesje"] >= 1).all() and (data["sesje"] <= 20).all()
