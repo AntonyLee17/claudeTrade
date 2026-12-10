@@ -4,6 +4,9 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -105,3 +108,35 @@ def test_reset_archives_everything(tmp_path):
     assert Journal(c.journal_path).entries == []  # pusty dziennik, nie brak pliku
     assert learning.load_state(c) == {}
     assert len(list(tmp_path.glob("*_archiwum_*"))) == 2
+
+
+def boot_hist(n=2000, seed=0, pattern=True):
+    rng = np.random.default_rng(seed)
+    from assistant import ml
+    adx = rng.uniform(10, 45, n)
+    win_p = np.where(adx >= 26, 0.5, 0.25) if pattern else np.full(n, 0.34)
+    r = np.where(rng.random(n) < win_p, 2.0, -1.0)
+    df = pd.DataFrame(0.0, index=range(n), columns=ml.FEATURES)
+    df["adx"] = adx / 50
+    df["zmienność"] = rng.uniform(1, 4, n)  # stop 1,5-6%
+    df["zgodny_z_rynkiem"] = 1.0
+    df.insert(0, "r", r)
+    df.insert(0, "abs_score", rng.uniform(66, 95, n))
+    df.insert(0, "date", pd.bdate_range("2020-01-01", periods=n).astype(str))
+    return df
+
+
+def test_bootstrap_finds_better_adx(tmp_path):
+    c = lcfg(tmp_path)
+    values, changes = learning.bootstrap(c, boot_hist())
+    assert values.get("min_adx", 0) >= 24 and changes
+    assert learning.apply_bootstrap(c, boot_hist())  # pierwszy raz: zapisuje
+    assert learning.effective(c).min_adx == values["min_adx"]
+    assert learning.load_state(c)["since"]["adx"]
+    assert learning.apply_bootstrap(c, boot_hist()) == []  # drugi raz nic (dopiero po resecie)
+
+
+def test_bootstrap_no_change_on_noise(tmp_path):
+    c = lcfg(tmp_path)
+    values, _ = learning.bootstrap(c, boot_hist(pattern=False, seed=5))
+    assert values == {}

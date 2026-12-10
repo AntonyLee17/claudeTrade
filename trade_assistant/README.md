@@ -184,6 +184,9 @@ Sito nie jest stałe, tylko uczy się na wynikach (`LEARNING=true`, `assistant/l
 - **Luzowanie:** jeśli sygnały odrzucone przez jakiś filtr wyraźnie zarabiałyby (średnio ponad +0,15 R i lepiej niż przepuszczone, co najmniej 20 transakcji), filtr luzuje się o jeden krok.
 - **Zaostrzanie:** jeśli najsłabsze przepuszczone sygnały, tuż nad progiem, wyraźnie tracą (poniżej -0,15 R, co najmniej 15 transakcji), filtr się zaostrza.
 - **Blokada grup:** seria strat w grupie rynek + kierunek (np. SHORT na GPW) blokuje tę grupę. Odblokowuje ją poprawa wyników w cieniu.
+- **Szybki start na historii:** przy pierwszym treningu modelu ML sito od razu ustawia progi na danych z kilku lat (tysiące transakcji). Zmienia próg tylko wtedy, gdy wynik poprawia się o co najmniej 0,03 R na transakcję w całym okresie i w obu połowach historii, przy co najmniej 150 transakcjach. Potem nowe transakcje korygują progi na bieżąco. Po `/reset tak` start na historii robi się od nowa (przy najbliższym `/trenuj`).
+- **Więcej danych z bieżącego rynku:** bot śledzi w cieniu do 15 odrzuconych sygnałów z każdego powodu na skan (`SHADOWS_PER_CODE`).
+- **Jak przyspieszyć naukę:** `MARKETS=us_full,pl,de` (całe S&P 500) i `ML_PERIOD=10y` dają kilka razy więcej przykładów. Potem `/trenuj`.
 - **Bezpieczniki:** jeden krok naraz, granice (ocena 55-80, ADX 14-30, stop 5-12%), a po każdej zmianie liczą się tylko transakcje zawarte po niej.
 
 Każdą zmianę bot zgłasza w Telegramie („🧠 Sito nauczyło się…”). `/sito` pokazuje aktualne progi, wyniki odrzuconych sygnałów i historię zmian.

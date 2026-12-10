@@ -330,6 +330,8 @@ def describe(cfg: Settings, model: Model | None = None) -> str:
         lines.append("Uwaga: " + mt["uwaga"])
     if mt.get("wyjscie"):
         lines.append("Sposób wyjścia z pozycji: " + mt["wyjscie"])
+    if mt.get("sito"):
+        lines.append("Sito - " + mt["sito"])
     if m.use:
         lines.append(f"✅ Model WŁĄCZONY: bot bierze tylko sygnały z szansą zysku ≥ {m.cut * 100:.0f}%.")
     else:
@@ -376,6 +378,7 @@ def retrain(cfg: Settings, live_entries, frames: dict | None = None, universe: d
         hist = build_dataset(frames, universe, benches, eff)
         p.parent.mkdir(parents=True, exist_ok=True)
         hist.to_csv(p, index=False)
+    boot = learning.apply_bootstrap(cfg, hist)  # jednorazowy szybki start sita na historii
     live = live_dataset(live_entries)
     all_data = pd.concat([hist, live], ignore_index=True)
     weights = np.concatenate([np.ones(len(hist)), np.full(len(live), LIVE_WEIGHT)])
@@ -383,5 +386,7 @@ def retrain(cfg: Settings, live_entries, frames: dict | None = None, universe: d
     model = train(all_data, learning.effective(cfg), weights)
     if exit_note:
         model.metrics["wyjscie"] = exit_note
+    if boot:
+        model.metrics["sito"] = boot[0]
     save(cfg, model)
     return model
