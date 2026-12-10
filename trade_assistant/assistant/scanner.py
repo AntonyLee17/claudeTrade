@@ -4,11 +4,12 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from . import data, news, risk, sentiment, verify
+from . import data, journal, news, risk, riskguard, sentiment, verify
 from .config import Settings
 from .signals import Signal, direction_from_score, explain, score_frame
 from .universe import BENCHMARKS, build_universe
@@ -27,6 +28,8 @@ class ScanResult:
     passed_liquidity: int
     timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"))
     global_headlines: list[str] = field(default_factory=list)
+    skipped: list[tuple[str, str]] = field(default_factory=list)  # (ticker, powód) - odrzucone przez strażnika ryzyka
+    risk_note: str = ""  # stan portfela / hamulec ryzyka
 
 
 def _news_adjustment(sent: sentiment.Sentiment, weight: float) -> float:
@@ -49,7 +52,17 @@ def evaluate_ticker(df: pd.DataFrame, bench_ret60: pd.Series | None, cfg: Settin
     return last, direction
 
 
-def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: sentiment.ClaudeAnalyst | None = None) -> ScanResult:
+def _load_book(cfg: Settings, today: str) -> riskguard.Book:
+    try:
+        if Path(cfg.journal_path).exists():
+            return riskguard.Book.from_journal(journal.Journal(cfg.journal_path, cfg.journal_max_hold).entries, today)
+    except Exception:  # noqa: BLE001 - uszkodzony dziennik nie może zatrzymać skanu
+        log.exception("Strażnik ryzyka: nie udało się wczytać dziennika")
+    return riskguard.Book()
+
+
+def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: sentiment.ClaudeAnalyst | None = None,
+         book: riskguard.Book | None = None) -> ScanResult:
     universe = build_universe(cfg.markets, cfg.extra_tickers)
     markets_used = sorted(set(universe.values()))
     bench_tickers = [BENCHMARKS[m] for m in markets_used if m in BENCHMARKS]
@@ -63,11 +76,14 @@ def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: 
     bench_ret = {
         m: frames[BENCHMARKS[m]]["Close"].pct_change(60) for m in markets_used if BENCHMARKS.get(m) in frames
     }
+    market_tr = {m: riskguard.market_trend(frames[BENCHMARKS[m]]["Close"])
+                 for m in markets_used if BENCHMARKS.get(m) in frames}
     fx = {"pl": 1.0}
     for m, t in FX_TICKERS.items():
         fx[m] = float(frames[t]["Close"].iloc[-1]) if t in frames else 1.0
 
     candidates: list[tuple[str, str, pd.Series, str]] = []
+    skipped: list[tuple[str, str]] = []
     liquid = 0
     for ticker, market in universe.items():
         df = frames.get(ticker)
@@ -79,8 +95,19 @@ def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: 
         liquid += 1
         last, direction = res
         if direction:
+            why = riskguard.quality_reject(float(last["adx"]), float(last["atr"]), float(last["Close"]), direction, cfg,
+                                           riskguard.market_allows(market_tr.get(market), direction))
+            if why:
+                skipped.append((ticker, why))
+                continue
             candidates.append((ticker, market, last, direction))
-    log.info("Przeskanowano %d spółek, %d płynnych, %d kandydatów", len(universe), liquid, len(candidates))
+    log.info("Przeskanowano %d spółek, %d płynnych, %d kandydatów, %d odrzuconych przez filtry jakości",
+             len(universe), liquid, len(candidates), len(skipped))
+    today = datetime.now().strftime("%Y-%m-%d")
+    if book is None:
+        book = _load_book(cfg, today)
+    mult, brake_note = riskguard.risk_multiplier(book, cfg)
+    risk_pct = cfg.risk_per_trade_pct * mult
 
     candidates.sort(key=lambda c: abs(c[2]["score"]), reverse=True)
     candidates = candidates[: cfg.max_signals * 2]
@@ -115,13 +142,14 @@ def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: 
             if tick_sent.score * s >= 30 and tick_sent.importance >= 40:
                 reasons.append("newsy wspierają kierunek")
         if final * s < cfg.signal_threshold:
-            continue  # po uwzględnieniu newsów sygnał za słaby
+            skipped.append((ticker, "za słaby po uwzględnieniu newsów"))
+            continue
 
         price = float(last["Close"])
         sl, tp = risk.levels(direction, price, float(last["atr"]), cfg.atr_stop_mult, cfg.reward_risk)
         # ryzyko liczone w PLN: cena w walucie spółki * kurs
         rate = fx.get(market, 1.0)
-        qty, risk_amt = risk.position_size(cfg.account_size, cfg.risk_per_trade_pct, price * rate, sl * rate)
+        qty, risk_amt = risk.position_size(cfg.account_size, risk_pct, price * rate, sl * rate)
         signals.append(
             Signal(
                 ticker=ticker,
@@ -147,8 +175,15 @@ def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: 
         )
 
     signals.sort(key=lambda x: abs(x.final_score), reverse=True)
+    signals, full = riskguard.select(signals[: cfg.max_signals], book, cfg)
+    skipped += full
+    note = riskguard.portfolio_line(book, len(signals), cfg, risk_pct)
+    if brake_note:
+        note += "\n" + brake_note
     return ScanResult(
-        signals=signals[: cfg.max_signals],
+        signals=signals,
+        skipped=skipped,
+        risk_note=note,
         market_sentiment=market_sent,
         scanned=len(universe),
         passed_liquidity=liquid,

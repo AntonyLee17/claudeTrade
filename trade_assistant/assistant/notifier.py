@@ -43,12 +43,27 @@ def format_report(res: ScanResult) -> str:
     if ms.source != "none":
         mood = "risk-on 📈" if ms.score > 15 else "risk-off 📉" if ms.score < -15 else "neutralnie ➖"
         head.append(f"🌍 Sytuacja na świecie: {mood} ({ms.score:+.0f}) - {ms.summary}")
+    if res.risk_note:
+        head.append("🛡️ " + res.risk_note.replace("\n", "\n🛡️ "))
+    skipped = format_skipped(res.skipped)
     if not res.signals:
         head.append("Brak sygnałów spełniających kryteria. Czasem najlepsza pozycja to brak pozycji.")
-        return "\n".join(head)
+        return "\n".join(head + ([skipped] if skipped else []))
     head.append(f"Sygnały: {len(res.signals)}\n")
     return "\n".join(head) + "\n" + "\n\n".join(format_signal(s) for s in res.signals) + \
+        ("\n\n" + skipped if skipped else "") + \
         "\n\n⚠️ To nie jest porada inwestycyjna. Zawsze ustawiaj Stop Loss."
+
+
+def format_skipped(skipped: list[tuple[str, str]], limit: int = 8) -> str:
+    """Krótka lista sygnałów odrzuconych przez strażnika ryzyka (żeby było widać, że bot odpuszcza świadomie)."""
+    if not skipped:
+        return ""
+    lines = [f"🚫 Odpuszczone ({len(skipped)}):"]
+    lines += [f"   {t} - {why}" for t, why in skipped[:limit]]
+    if len(skipped) > limit:
+        lines.append(f"   … i {len(skipped) - limit} więcej")
+    return "\n".join(lines)
 
 
 def send_telegram(text: str, token: str, chat_id: str) -> bool:
@@ -78,6 +93,8 @@ def save(res: ScanResult, out_dir: str) -> dict[str, Path]:
         "market_sentiment": res.market_sentiment.__dict__,
         "global_headlines": res.global_headlines,
         "signals": [s.to_dict() for s in res.signals],
+        "skipped": [{"ticker": t, "reason": r} for t, r in res.skipped],
+        "risk_note": res.risk_note,
     }
     paths["json"].write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 

@@ -45,6 +45,8 @@ def cfg(**kw) -> Settings:
     s.use_news = False
     s.markets = ["us"]
     s.extra_tickers = []
+    s.journal_path = "/nonexistent/dziennik.csv"  # testy nie czytają prawdziwego dziennika
+    s.market_filter = False  # filtr rynku ma osobne testy (test_riskguard.py)
     for k, v in kw.items():
         setattr(s, k, v)
     return s

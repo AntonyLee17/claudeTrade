@@ -23,7 +23,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from assistant import backtest, dashboard, data, journal, news_watch, notifier, scanner, sentiment, telegram_bot
+from assistant import backtest, dashboard, riskguard, data, journal, news_watch, notifier, scanner, sentiment, telegram_bot
 from assistant.config import settings
 from assistant.universe import BENCHMARKS, build_universe, market_of
 
@@ -271,7 +271,8 @@ def cmd_backtest(tickers: list[str] | None, period: str) -> None:
             continue
         b = frames.get(benches.get(m, ""))
         bret = b["Close"].pct_change(60) if b is not None else None
-        all_trades += backtest.backtest_ticker(t, frames[t], settings, bret)
+        mk = riskguard.market_trend(b["Close"]) if b is not None else None
+        all_trades += backtest.backtest_ticker(t, frames[t], settings, bret, market=mk)
     stats = backtest.summarize(all_trades)
     print(f"\nBacktest {period}, {len(universe)} spółek, próg {settings.signal_threshold}, "
           f"SL {settings.atr_stop_mult}xATR, R:R 1:{settings.reward_risk}")

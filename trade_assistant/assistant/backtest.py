@@ -15,6 +15,9 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+import dataclasses
+
+from . import riskguard
 from .config import Settings
 from .signals import direction_from_score, score_frame
 
@@ -34,7 +37,8 @@ class Trade:
 
 def backtest_ticker(ticker: str, df: pd.DataFrame, cfg: Settings, bench_ret60: pd.Series | None = None,
                     max_hold: int = 20, cost_pct: float = 0.2, use_ichimoku: bool | None = None,
-                    trend_filter: bool | None = None) -> list[Trade]:
+                    trend_filter: bool | None = None, market: pd.DataFrame | None = None) -> list[Trade]:
+    """market = riskguard.market_trend(indeks) - filtr kierunku rynku (gdy cfg.market_filter)."""
     use_ichimoku = cfg.ichimoku_score if use_ichimoku is None else use_ichimoku
     trend_filter = cfg.trend_filter if trend_filter is None else trend_filter
     d = score_frame(df, bench_ret60, use_ichimoku)
@@ -42,6 +46,12 @@ def backtest_ticker(ticker: str, df: pd.DataFrame, cfg: Settings, bench_ret60: p
     o, h, l, c = (d[k].to_numpy() for k in ("Open", "High", "Low", "Close"))
     score, ema200, atr = d["score"].to_numpy(), d["ema200"].to_numpy(), d["atr"].to_numpy()
     turnover = d["turnover20"].to_numpy()
+    adx = d["adx"].to_numpy()
+    mk = None
+    if market is not None and cfg.market_filter:
+        mk = market.reindex(d.index, method="ffill")
+        long_ok = mk["long_ok"].fillna(True).to_numpy(dtype=bool)
+        short_ok = mk["short_ok"].fillna(True).to_numpy(dtype=bool)
     idx = d.index
     trades: list[Trade] = []
     i, n = 0, len(d)
@@ -52,6 +62,10 @@ def backtest_ticker(ticker: str, df: pd.DataFrame, cfg: Settings, bench_ret60: p
         direction = direction_from_score(score[i], c[i], ema200[i], cfg.signal_threshold, cfg.allow_short,
                                          int(reg[i]) if trend_filter else None)
         if direction is None or np.isnan(atr[i]):
+            i += 1
+            continue
+        m_ok = True if mk is None else bool(long_ok[i] if direction == "LONG" else short_ok[i])
+        if riskguard.quality_reject(adx[i], atr[i], c[i], direction, cfg, m_ok):
             i += 1
             continue
         s = 1 if direction == "LONG" else -1
@@ -109,6 +123,7 @@ def summarize(trades: list[Trade]) -> dict:
 # ------------------------------------------------------------------ porównanie wariantów
 VARIANTS = [
     ("Obecna strategia", False, False),
+    ("Poprzednie luźne zasady", False, False),  # próg 55, bez filtrów ADX / zmienności / rynku
     ("Tylko w trendzie", False, True),
     ("Trend + Ichimoku", True, True),
     ("Ichimoku bez filtra", True, False),
@@ -126,11 +141,15 @@ def compare_variants(frames: dict[str, pd.DataFrame], universe: dict[str, str], 
     out: dict[str, dict] = {}
     all_dates = sorted({d for t in universe if t in frames for d in frames[t].index})
     mid = str(all_dates[len(all_dates) // 2].date()) if all_dates else ""
+    markets = {m: riskguard.market_trend(frames[b]["Close"]) for m, b in benches.items() if b in frames}
+    loose = dataclasses.replace(cfg, signal_threshold=55, min_adx=0, max_stop_pct=1e9, market_filter=False)
     for name, ichi, trend in VARIANTS:
+        c = loose if name == "Poprzednie luźne zasady" else cfg
         trades: list[Trade] = []
         for t, m in universe.items():
             if t in frames and len(frames[t]) >= 260:
-                trades += backtest_ticker(t, frames[t], cfg, bench_ret.get(m), use_ichimoku=ichi, trend_filter=trend)
+                trades += backtest_ticker(t, frames[t], c, bench_ret.get(m), use_ichimoku=ichi, trend_filter=trend,
+                                          market=markets.get(m))
         stats = summarize(trades)
         stats["1_polowa"] = summarize([x for x in trades if x.entry_date < mid])
         stats["2_polowa"] = summarize([x for x in trades if x.entry_date >= mid])
@@ -158,7 +177,10 @@ def format_comparison(res: dict[str, dict], period: str, n_tickers: int) -> str:
         ]
     lines.append("")
     best = verdict(res)
-    if best and best != "Obecna strategia":
+    if best == "Poprzednie luźne zasady":
+        lines.append("⚠️ Na tych danych luźniejsze zasady wypadły lepiej. Jeśli chcesz do nich wrócić, dopisz w .env: "
+                     "SIGNAL_THRESHOLD=55, MIN_ADX=0, MAX_STOP_PCT=100, MARKET_FILTER=false.")
+    elif best and best != "Obecna strategia":
         flags = {"Tylko w trendzie": "TREND_FILTER=true",
                  "Trend + Ichimoku": "TREND_FILTER=true i ICHIMOKU_SCORE=true",
                  "Ichimoku bez filtra": "ICHIMOKU_SCORE=true"}[best]

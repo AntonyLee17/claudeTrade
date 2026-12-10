@@ -112,6 +112,12 @@
   .sw { display: block; width: 14px; height: 3px; border-radius: 2px; margin-top: 8px; }
   .sw.cloud { height: 10px; margin-top: 4px; background: linear-gradient(90deg, #22c55e55, #ef444455); }
   .sw.future { height: 10px; margin-top: 4px; background: repeating-linear-gradient(90deg, #22c55e40 0 3px, transparent 3px 6px); }
+  .guard { color: var(--muted); font-size: 13px; margin-top: 12px; }
+  .guard .note { white-space: pre-line; }
+  .guard details { margin-top: 6px; }
+  .guard summary { cursor: pointer; color: var(--text); }
+  .guard ul { margin: 6px 0 0; padding-left: 18px; }
+  .guard li b { color: var(--text); font-weight: 500; }
   details.legend { color: var(--faint); font-size: 12px; margin-top: 10px; }
   details.legend summary { cursor: pointer; }
   footer { color: var(--faint); font-size: 12px; padding: 8px 0 24px; border-top: 1px solid var(--line); }
@@ -131,6 +137,7 @@
       <h2>Sygnały <small id="scanInfo"></small></h2>
       <p class="sub" id="sentiment"></p>
       <div id="signals"></div>
+      <div id="guard"></div>
       <details class="legend"><summary>Co znaczą ikony?</summary>
         🌤️ mocny trend wzrostowy · 🌥️ wzrostowy · 🌧️ spadkowy · ⛈️ mocny spadkowy · bez ikony = konsolidacja.
         Kliknij spółkę, żeby zobaczyć wykres; pasek pokazuje drogę od SL (lewo) do TP (prawo).</details>
@@ -177,7 +184,7 @@
 <script>
 const H = {"X-ClaudeTrade": "1"};
 const $ = id => document.getElementById(id);
-let newsFilter = "all", lastState = null;
+let newsFilter = "all", lastState = null, guardOpen = false;
 
 function el(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
@@ -236,6 +243,18 @@ function renderSignals(s) {
   const se = sc.sentiment;
   $("sentiment").textContent = se && se.summary ? `Nastroje ${se.score > 0 ? "+" : ""}${Math.round(se.score)}: ${se.summary}` : "";
   $("sentiment").style.display = se && se.summary ? "" : "none";
+  const g = $("guard"); g.replaceChildren();
+  if (sc.risk_note || (sc.skipped || []).length) {
+    const wrap = el("div", {class: "guard"}, sc.risk_note ? el("div", {class: "note"}, sc.risk_note) : null);
+    if ((sc.skipped || []).length) {
+      const ul = el("ul");
+      for (const k of sc.skipped.slice(0, 40)) ul.append(el("li", {}, el("b", {}, k.ticker), " – " + k.reason));
+      const det = el("details", {}, el("summary", {}, `Odpuszczone sygnały (${sc.skipped.length})`), ul);
+      det.open = guardOpen; det.ontoggle = () => { guardOpen = det.open; };
+      wrap.append(det);
+    }
+    g.append(wrap);
+  }
   const box = $("signals"); box.replaceChildren();
   if (!sc.signals.length) { box.append(el("div", {class: "empty"}, "Brak sygnałów w ostatnim skanie.")); return; }
   const t = table(["Spółka", "", "Ocena", "Teraz", "SL", "TP", "Postęp"], [2, 3, 4, 5]);
