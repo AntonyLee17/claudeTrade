@@ -72,8 +72,8 @@ TOOLS = [
         "description": "Skanuje cały rynek i zwraca najlepsze sygnały LONG/SHORT. Trwa 1-3 minuty.",
         "input_schema": {
             "type": "object",
-            "properties": {"rynek": {"type": "string", "enum": ["us", "us_full", "pl", "de"],
-                                     "description": "us=duże spółki USA, us_full=S&P 500, pl=GPW, de=DAX"}},
+            "properties": {"rynek": {"type": "string", "enum": ["us", "us_full", "pl", "pl20", "de"],
+                                     "description": "us=duże spółki USA, us_full=S&P 500, pl=GPW (WIG20+mWIG40+sWIG80), pl20=tylko WIG20, de=DAX"}},
             "required": ["rynek"],
         },
     },

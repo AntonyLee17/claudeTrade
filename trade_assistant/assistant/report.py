@@ -37,8 +37,10 @@ def week_text(cfg: Settings, today: date | None = None) -> str:
                  + (" (" + ", ".join(f"{e.ticker} {e.direction}" for e in opened[:8]) + ")" if opened else ""))
     all_closed = [float(e.r_multiple) for e in entries if not e.is_open and e.r_multiple is not None]
     if all_closed:
-        lines.append(f"Od początku: {len(all_closed)} zamkniętych · średnio {sum(all_closed) / len(all_closed):+.2f} R "
-                     f"· razem {sum(all_closed):+.1f} R")
+        win = sum(x > 0 for x in all_closed) / len(all_closed) * 100
+        goal = f" (cel {cfg.target_win_rate:g}%)" if cfg.target_win_rate else ""
+        lines.append(f"Od początku: {len(all_closed)} zamkniętych · skuteczność {win:.0f}%{goal} · średnio "
+                     f"{sum(all_closed) / len(all_closed):+.2f} R · razem {sum(all_closed):+.1f} R")
         if len(all_closed) < 50:
             lines.append(f"(do wiarygodnej oceny potrzeba ok. 50 zamkniętych - jest {len(all_closed)})")
 

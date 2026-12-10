@@ -31,7 +31,7 @@ log = logging.getLogger(__name__)
 KNOBS = {
     "score": ("signal_threshold", 5, 55, 80, True),
     "adx": ("min_adx", 2, 14, 30, True),
-    "stop": ("max_stop_pct", 1, 5, 12, False),
+    "stop": ("max_stop_pct", 1, 3, 15, False),
     "cost": ("max_cost_r", 0.05, 0.1, 0.4, False),
 }
 NAMES = {"score": "próg oceny", "adx": "minimalny ADX", "stop": "maks. odległość stopa (%)", "cost": "maks. koszt (R)",
@@ -203,11 +203,11 @@ def rule_stats(pos, sh) -> dict:
 BOOT_GRID = {
     "signal_threshold": [55, 60, 65, 70, 75, 80],
     "min_adx": [14, 16, 18, 20, 22, 24, 26, 28, 30],
-    "max_stop_pct": [5, 6, 7, 8, 9, 10, 11, 12],
+    "max_stop_pct": [5, 6, 7, 8, 9, 10, 11, 12, 14],
     "market_filter": [True, False],
     "max_cost_r": [0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0],
 }
-BOOT_VERSION = 2  # 2: filtr kosztów - start na historii uruchamia się jeszcze raz
+BOOT_VERSION = 3  # 2: filtr kosztów; 3: TP/SL pod cel skuteczności i pełna GPW - start na historii jeszcze raz
 BOOT_MIN_N = 150  # tyle historycznych transakcji musi przejść sito, żeby wynik był wiarygodny
 BOOT_MIN_HALF = 50
 BOOT_GAIN = 0.03  # wymagana poprawa w R na transakcję (w całości; w każdej połowie co najmniej połowa tego)
@@ -233,6 +233,8 @@ def bootstrap(cfg: Settings, hist) -> tuple[dict, list[str]]:
     cost = np.array([_cp(cfg, m) for m in df["market"].astype(str)]) if "market" in df else np.zeros(len(df))
     costr = np.where(stop > 0, cost / np.where(stop > 0, stop, 1), 0.0)
     r = df["r"].to_numpy(dtype=float)
+    win = r > 0
+    target = getattr(cfg, "target_win_rate", 0) or 0
     dates = pd.to_datetime(df["date"]).to_numpy()
     first = dates < np.sort(dates)[len(dates) // 2]
 
@@ -245,7 +247,7 @@ def bootstrap(cfg: Settings, hist) -> tuple[dict, list[str]]:
         h1, h2 = m & first, m & ~first
         if m.sum() < BOOT_MIN_N or h1.sum() < BOOT_MIN_HALF or h2.sum() < BOOT_MIN_HALF:
             return None
-        return float(r[m].mean()), float(r[h1].mean()), float(r[h2].mean()), int(m.sum())
+        return float(r[m].mean()), float(r[h1].mean()), float(r[h2].mean()), int(m.sum()), float(win[m].mean() * 100)
 
     cur = {k: getattr(eff, k) for k in BOOT_GRID}
     start = dict(cur)
@@ -257,7 +259,14 @@ def bootstrap(cfg: Settings, hist) -> tuple[dict, list[str]]:
                 if v == cur[key]:
                     continue
                 st = stats({**cur, key: v})
-                if st is None or base is None:
+                if st is None:
+                    continue
+                # cel skuteczności: zmiana progu nie może zepchnąć skuteczności poniżej celu (gdy był osiągnięty)
+                if target and base is not None and base[4] >= target and st[4] < target:
+                    continue
+                if base is None:  # obecne progi przepuszczają za mało transakcji: bierz najlepszy wariant na plusie
+                    if st[0] > 0 and st[1] > 0 and st[2] > 0 and st[0] > best_gain:
+                        best_v, best_gain = v, st[0]
                     continue
                 gain = st[0] - base[0]
                 if gain >= BOOT_GAIN and st[1] - base[1] >= BOOT_GAIN / 2 and st[2] - base[2] >= BOOT_GAIN / 2 \
@@ -273,7 +282,10 @@ def bootstrap(cfg: Settings, hist) -> tuple[dict, list[str]]:
             fmt = (lambda v: "wł." if v else "wył.") if k == "market_filter" else (lambda v: f"{v:g}")
             changes.append(f"{names[k]}: {fmt(start[k])} → {fmt(cur[k])}")
     if changes and b0 and b1:
-        changes.append(f"(historia: {b0[3]} → {b1[3]} transakcji przez sito, średnio {b0[0]:+.3f} → {b1[0]:+.3f} R)")
+        changes.append(f"(historia: {b0[3]} → {b1[3]} transakcji przez sito, średnio {b0[0]:+.3f} → {b1[0]:+.3f} R, "
+                       f"skuteczność {b0[4]:.0f}% → {b1[4]:.0f}%)")
+    elif changes and b1:
+        changes.append(f"(historia: {b1[3]} transakcji przez sito, średnio {b1[0]:+.3f} R, skuteczność {b1[4]:.0f}%)")
     return {k: v for k, v in cur.items() if v != start[k]}, changes
 
 

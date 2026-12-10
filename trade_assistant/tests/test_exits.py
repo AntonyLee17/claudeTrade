@@ -105,3 +105,40 @@ def test_compare_has_exit_variants():
     chosen, note = backtest.choose_exit(frames, {"UP": "us"}, {"us": "SPY"}, c)
     assert chosen is None or set(chosen) == {"exit_mode", "thesis_exit"}
     assert note
+
+
+def test_stop_on_profit_after_trigger():
+    # LONG 100, SL 97 (ryzyko 3), TP 106; po +1R (103) stop idzie na 100 + 0.1R = 100.3, potem cena wraca
+    o, h, l, c = path([100, 100, 101, 103.5, 102, 99, 96], spread=0.2)
+    price, reason, _, stop = backtest.exit_path(o, h, l, c, 1, 1, 100, 97, 106, 3, 20, be_at=1.0, be_lock=0.1)
+    assert reason == "BE" and price == stop and stop > 100
+    # bez reguły ta sama ścieżka kończy się pełną stratą
+    assert backtest.exit_path(o, h, l, c, 1, 1, 100, 97, 106, 3, 20)[1] == "SL"
+    # SHORT lustrzanie
+    o, h, l, c = path([100, 100, 99, 96.5, 98, 101, 104], spread=0.2)
+    price, reason, _, stop = backtest.exit_path(o, h, l, c, 1, -1, 100, 103, 94, 3, 20, be_at=1.0, be_lock=0.1)
+    assert reason == "BE" and stop < 100
+
+
+def test_simulate_exit_stop_on_profit_is_net_positive():
+    o, h, l, c = path([100, 100, 101, 103.5, 102, 99, 96], spread=0.2)
+    _, reason, _, r, _ = backtest.simulate_exit(o, h, l, c, 0, 1, 3.0, 2.0, 20, 1.2, be_at=1.0, be_lock=0.1)
+    assert reason == "BE" and r > 0  # koszt 1,2% (0,4R) pokryty
+
+
+def test_journal_stop_on_profit_and_action(tmp_path):
+    import main
+
+    idx = pd.bdate_range("2026-01-02", periods=234)
+    closes = np.r_[np.linspace(80, 100, 230), [101, 103.5, 104.5, 102.5]]
+    df = pd.DataFrame({"Open": closes, "High": closes + 0.2, "Low": closes - 0.2, "Close": closes,
+                       "Volume": 1e6}, index=idx)
+    sig_date = str(idx[229].date())
+    e = Entry(f"{sig_date}:AAA:LONG", sig_date, "AAA", "pl", "LONG", 100, 97, 106, 70)
+    j = Journal(tmp_path / "d.csv", be_at=1.0, be_lock=0.1, costs={"pl": 0.2})
+    j.entries.append(e)
+    before = {e.id: (e.stop_loss, "")}
+    j.update({"AAA": df})
+    assert e.status == "OTWARTA" and e.current_stop > e.entry_price
+    acts = main.position_actions(j, before, cfg(be_trigger_r=1.0))
+    assert acts and "stop na zysku" in acts[0]

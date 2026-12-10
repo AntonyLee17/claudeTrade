@@ -64,10 +64,17 @@ class Settings:
     risk_per_trade_pct: float = _env("RISK_PER_TRADE_PCT", 1.0)
     atr_stop_mult: float = _env("ATR_STOP_MULT", 1.5)
     reward_risk: float = _env("REWARD_RISK", 2.0)
+    # cel skuteczności (% wygranych transakcji): przy treningu bot dobiera TP i SL tak, żeby na historii wygrywać
+    # co najmniej tyle transakcji, ale tylko gdy strategia nadal zarabia (średni wynik > 0). 0 = bez celu.
+    target_win_rate: float = _env("TARGET_WIN_RATE", 50.0)
     # --- Wyjście z pozycji (lekcje z Market Wizards: tnij straty, pozwól zyskom rosnąć) ---
     exit_mode: str = _env("EXIT_MODE", "fixed")  # fixed = stały TP (REWARD_RISK); trail = stop podąża za ceną
     trail_atr: float = _env("TRAIL_ATR", 3.0)  # trailing: stop = najlepsza cena od wejścia - X * ATR
     trail_max_hold: int = _env("TRAIL_MAX_HOLD", 60)  # trailing: maks. sesji w pozycji
+    # stop na zysku: gdy cena przejdzie +BE_TRIGGER_R R, stop idzie na wejście + koszty XTB + BE_LOCK_R R.
+    # 0 = wyłączone; przy celu skuteczności bot sam sprawdza na historii, czy to pomaga
+    be_trigger_r: float = _env("BE_TRIGGER_R", 0.0)
+    be_lock_r: float = _env("BE_LOCK_R", 0.1)
     thesis_exit: bool = _env("THESIS_EXIT", False)  # wyjdź, gdy trend odwróci się przeciw pozycji (przed SL)
 
     # --- Strażnik ryzyka (assistant/riskguard.py) ---

@@ -26,7 +26,8 @@ from .signals import Signal
 log = logging.getLogger(__name__)
 
 OPEN_STATES = ("OCZEKUJE", "OTWARTA")
-CLOSED_LABEL = {"TP": "✅ TP", "SL": "❌ SL", "CZAS": "⏱ czas", "TRAIL": "🔁 trailing stop", "TEZA": "🧭 teza zepsuta"}
+CLOSED_LABEL = {"TP": "✅ TP", "SL": "❌ SL", "CZAS": "⏱ czas", "TRAIL": "🔁 trailing stop", "TEZA": "🧭 teza zepsuta",
+                "BE": "🔒 stop na zysku"}
 
 
 @dataclass
@@ -81,11 +82,13 @@ class Entry:
 class Journal:
     def __init__(self, path: str | Path, max_hold: int = 20, cost_pct: float = 0.2, exit_mode: str = "fixed",
                  trail_atr: float = 3.0, thesis_exit: bool = False, trail_max_hold: int = 60,
-                 costs: dict[str, float] | None = None, partial_today: bool = False):
+                 costs: dict[str, float] | None = None, partial_today: bool = False,
+                 be_at: float = 0.0, be_lock: float = 0.0):
         self.path = Path(path)
         self.max_hold = max_hold
         self.exit_mode, self.trail_atr, self.thesis_exit, self.trail_max_hold = exit_mode, trail_atr, thesis_exit, trail_max_hold
         self.cost_pct = cost_pct
+        self.be_at, self.be_lock = be_at, be_lock  # stop na zysku po +be_at R
         self.costs = costs  # koszty wg rynku (us/pl/de) - gdy brak, jeden cost_pct dla wszystkich
         # rozliczanie w trakcie sesji: dzisiejsza świeca jeszcze się tworzy - trailing stop, wyjście przy zepsutej
         # tezie i limit czasu liczymy tylko z zamkniętych świec, a dzisiaj sprawdzamy jedynie trafienie SL/TP
@@ -179,6 +182,9 @@ class Journal:
         e.last_price = round(float(c[-1]), 4)
         hold = self.trail_max_hold if trail else self.max_hold
         tp = None if trail else e.take_profit
+        be_lock = self.be_lock
+        if self.be_at and e.risk:  # stop na zysku: zysk netto po kosztach XTB
+            be_lock += e.entry_price * self._cost(e) / 100 / e.risk
         n = len(c)
         live = self.partial_today and dates[-1] == pd.Timestamp.now().strftime("%Y-%m-%d") and n - 1 >= start
         if live:
@@ -188,7 +194,8 @@ class Journal:
                                                    e.entry_price, e.stop_loss, tp, e.risk, hold,
                                                    None if atr is None else atr[:n_full],
                                                    None if regime is None else regime[:n_full],
-                                                   self.trail_atr if trail else 0.0, self.thesis_exit)
+                                                   self.trail_atr if trail else 0.0, self.thesis_exit,
+                                                   self.be_at, be_lock)
             else:
                 price, reason, j, stop = None, "open", start, e.stop_loss
             if price is None:
@@ -197,14 +204,15 @@ class Journal:
                     price, reason, j = float(o[k]), "TEZA", k
                 elif (l[k] <= stop) if s > 0 else (h[k] >= stop):
                     price = min(o[k], stop) if s > 0 else max(o[k], stop)
-                    reason, j = ("SL" if stop == e.stop_loss else "TRAIL"), k
+                    reason, j = ("SL" if stop == e.stop_loss else "TRAIL" if trail else "BE"), k
                 elif tp is not None and ((h[k] >= tp) if s > 0 else (l[k] <= tp)):
                     price, reason, j = (max(o[k], tp) if s > 0 else min(o[k], tp)), "TP", k
                 else:
                     reason = "open"
         else:
             price, reason, j, stop = exit_path(o, h, l, c, start, s, e.entry_price, e.stop_loss, tp, e.risk, hold,
-                                               atr, regime, self.trail_atr if trail else 0.0, self.thesis_exit)
+                                               atr, regime, self.trail_atr if trail else 0.0, self.thesis_exit,
+                                               self.be_at, be_lock)
         e.sessions = min(len(c) - start, hold)
         e.current_stop = round(float(stop), 4)
         e.note = "TEZA_JUTRO" if reason == "TEZA_JUTRO" else ""
@@ -212,14 +220,18 @@ class Journal:
             return False
         return self._close(e, reason, dates[j], price, j - start + 1)
 
+    def _cost(self, e: Entry) -> float:
+        """Koszt transakcji w XTB (% wartości pozycji) dla rynku tej spółki."""
+        if self.costs:
+            from .risk import market_key
+            return self.costs.get(market_key(e.market, e.ticker), self.cost_pct)
+        return self.cost_pct
+
     def _close(self, e: Entry, status: str, date: str, price: float, sessions: int) -> bool:
         s = 1 if e.direction == "LONG" else -1
         e.status, e.exit_date, e.exit_price, e.sessions = status, date, round(float(price), 4), sessions
         move = s * (e.exit_price - e.entry_price)
-        cp = self.cost_pct
-        if self.costs:
-            from .risk import market_key
-            cp = self.costs.get(market_key(e.market, e.ticker), cp)
+        cp = self._cost(e)
         cost = e.entry_price * cp / 100
         e.r_multiple = round((move - cost) / e.risk, 2) if e.risk else 0.0
         e.pct = round(move / e.entry_price * 100 - cp, 2)
