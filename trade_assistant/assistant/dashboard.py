@@ -145,8 +145,14 @@ class App:
 
         eff = learning.effective(self.cfg)
         est = hold.estimate(eff, e.market, e.direction, e.score)
-        return {"hold": hold.text(est, exit_params_max_hold(eff)), "hold_med": est["med"] if est else None,
-                "hold_hi": est["hi"] if est else None}
+        out = {"hold": hold.text(est, exit_params_max_hold(eff)), "hold_med_days": hold.days(est["med"]) if est else None,
+               "days_open": None}
+        if e.entry_date:
+            try:
+                out["days_open"] = (datetime.now().date() - datetime.strptime(str(e.entry_date)[:10], "%Y-%m-%d").date()).days
+            except ValueError:
+                pass
+        return out
 
     def live_status(self) -> str:
         if self.live is None:

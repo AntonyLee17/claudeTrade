@@ -70,15 +70,19 @@ def _pack(x: np.ndarray, src: str) -> dict:
             "n": int(len(x)), "zrodlo": src}
 
 
-def _weeks(sessions: int) -> str:
-    w = sessions / 5
-    return "ok. tydzień" if 0.6 <= w < 1.5 else f"ok. {w:.0f} tyg." if w >= 1.5 else "kilka dni"
+def days(sessions: int | float) -> int:
+    """Sesje giełdowe -> dni kalendarzowe (5 sesji = tydzień = 7 dni)."""
+    return max(1, int(round(sessions * 7 / 5)))
+
+
+def _dni(n: int) -> str:
+    return "1 dzień" if n == 1 else f"{n} dni"
 
 
 def text(est: dict | None, max_hold: int) -> str:
-    """Np. 'zwykle 4-12 sesji (mediana 7, ok. 1-2 tyg.), maks. 20'."""
+    """Np. 'zwykle 6-17 dni (mediana 10 dni), maks. 28 dni' - w dniach kalendarzowych."""
     if not est:
-        return f"do {max_hold} sesji (limit czasu; dokładniej po pierwszym treningu modelu)"
-    lo, med, hi = est["lo"], est["med"], est["hi"]
+        return f"do {_dni(days(max_hold))} (limit czasu; dokładniej po pierwszym treningu modelu)"
+    lo, med, hi = days(est["lo"]), days(est["med"]), days(est["hi"])
     rng = f"{lo}" if lo == hi else f"{lo}–{hi}"
-    return f"zwykle {rng} sesji (mediana {med}, {_weeks(med)}), maks. {max_hold}"
+    return f"zwykle {rng} dni (mediana {_dni(med)}), maks. {_dni(days(max_hold))}"

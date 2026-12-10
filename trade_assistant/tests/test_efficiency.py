@@ -159,7 +159,8 @@ def test_hold_estimate(tmp_path):
     c = Settings()
     c.output_dir = str(tmp_path)
     assert hold.estimate(c, "us", "LONG", 70) is None
-    assert "do 20 sesji" in hold.text(None, 20)
+    assert "do 28 dni" in hold.text(None, 20)
+    assert hold.text({"lo": 4, "med": 7, "hi": 12, "n": 50}, 20) == "zwykle 6–17 dni (mediana 10 dni), maks. 28 dni"
     rng = np.random.default_rng(0)
     n = 200
     pd.DataFrame({"date": "2025-01-01", "ticker": "X", "market": ["us_full"] * n, "direction": "LONG",
@@ -169,7 +170,7 @@ def test_hold_estimate(tmp_path):
     assert est and 3 <= est["lo"] <= est["med"] <= est["hi"] <= 15 and est["zrodlo"] == "historia"
     assert hold.estimate(c, "pl", "SHORT", 72)["n"] >= 30  # za mało danych dla PL - szerszy zbiór
     t = hold.text(est, 20)
-    assert t.startswith("zwykle") and "maks. 20" in t
+    assert t.startswith("zwykle") and "maks. 28 dni" in t
     s = Signal("AAA", "us", "LONG", 70, 72, 100, 95, 110, 3.3, 60, 30, 1, 100, "2026-12-01", hold=t)
     assert "⏳ Przewidywany czas: zwykle" in notifier.format_signal(s)
     # zbiór ML zapisuje długość pozycji

@@ -346,7 +346,7 @@ function renderPositions(s) {
   for (const x of s.positions) {
     const r = el("tr", {class: "row"},
       el("td", {class: "tk"}, x.ticker, regIcon(x.regime)), el("td", {}, dir(x.direction)),
-      x.note ? el("td", {style: "color:var(--warn)"}, x.note) : el("td", {class: "muted"}, x.status === "OCZEKUJE" ? "czeka" : (x.hold_med ? `${x.sessions} z ~${x.hold_med} ses.` : `${x.sessions} ses.`)),
+      x.note ? el("td", {style: "color:var(--warn)"}, x.note) : el("td", {class: "muted"}, x.status === "OCZEKUJE" ? "czeka" : x.days_open !== null && x.days_open !== undefined ? (x.hold_med_days ? `${x.days_open} z ~${x.hold_med_days} dni` : `${x.days_open} dni`) : `${x.sessions} ses.`),
       el("td", {class: "num"}, ...live(x)),
       el("td", x.risk && x.status === "OTWARTA" ? {class: "num " + cls(x.r_now), "data-r": x.ticker, "data-d": x.direction, "data-e": x.entry, "data-risk": x.risk} : {class: "num " + cls(x.r_now)},
          x.r_now === null ? "–" : (x.r_now > 0 ? "+" : "") + fmt(x.r_now) + " R"),
