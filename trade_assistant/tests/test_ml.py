@@ -37,7 +37,7 @@ def synthetic(n=3000, signal=True, seed=0):
 
 
 def test_model_learns_real_pattern():
-    m = ml.train(synthetic(signal=True), cfg())
+    m = ml.train(synthetic(signal=True), cfg(signal_threshold=45, min_adx=0, max_stop_pct=1e9, market_filter=False))  # sam model, bez filtrów
     assert m.use, m.metrics
     assert m.metrics["auc_test"] > 0.65
     assert m.metrics["model_R"] > m.metrics["strategia_R"]
