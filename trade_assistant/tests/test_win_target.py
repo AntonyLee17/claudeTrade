@@ -90,3 +90,19 @@ def test_retrain_chooses_levels_and_reports(tmp_path):
         eff = learning.effective(c)
         assert eff.reward_risk == lv["reward_risk"] and eff.exit_mode == "fixed"
     assert "🎯" in ml.describe(c, model)
+
+
+def test_hold_variants_grid():
+    frames = {"UP": make_df(0.002, n=500, seed=1), "SPY": make_df(0.0005, n=500, seed=4)}
+    c = cfg(min_avg_turnover=0)
+    rows = backtest.level_grid(frames, {"UP": "us"}, {"us": "SPY"}, c, backtest.hold_variants(c))
+    holds = sorted(r["ustawienia"]["journal_max_hold"] for r in rows)
+    assert holds == sorted(set(backtest.LEVEL_HOLD) | {c.journal_max_hold})
+    assert sum(r["obecny"] for r in rows) == 1
+    assert all(r["ustawienia"]["reward_risk"] == c.reward_risk for r in rows)
+
+
+def test_level_variants_stop_on_profit_below_tp():
+    vs = backtest.level_variants(cfg())
+    assert all(v["be_trigger_r"] < v["reward_risk"] for v in vs)
+    assert any(v["be_trigger_r"] for v in vs) and len(vs) == len({tuple(sorted(v.items())) for v in vs})

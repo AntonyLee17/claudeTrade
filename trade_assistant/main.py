@@ -52,8 +52,9 @@ def _already_sent(res: scanner.ScanResult) -> list:
 def journal_kwargs(partial_today: bool = False) -> dict:
     """Zasady wyjścia (także nauczone przez sito) i koszty XTB - takie same przy każdym rozliczaniu dziennika."""
     eff = learning.effective(settings)
-    return {"exit_mode": eff.exit_mode, "trail_atr": eff.trail_atr, "thesis_exit": eff.thesis_exit,
-            "trail_max_hold": eff.trail_max_hold, "costs": risk.cost_map(settings), "partial_today": partial_today}
+    return {"max_hold": eff.journal_max_hold, "exit_mode": eff.exit_mode, "trail_atr": eff.trail_atr, "thesis_exit": eff.thesis_exit,
+            "trail_max_hold": eff.trail_max_hold, "costs": risk.cost_map(settings), "partial_today": partial_today,
+            "be_at": eff.be_trigger_r, "be_lock": eff.be_lock_r if eff.be_trigger_r else 0.0}
 
 
 def update_journal(res: scanner.ScanResult | None = None, partial_today: bool = False) -> str:
@@ -61,8 +62,8 @@ def update_journal(res: scanner.ScanResult | None = None, partial_today: bool = 
     a potem sito uczy się na wynikach. Zwraca tekst dla użytkownika: rozliczone pozycje i zmiany sita."""
     eff = learning.effective(settings)
     kw = journal_kwargs(partial_today)
-    j = journal.Journal(settings.journal_path, settings.journal_max_hold, **kw)
-    sj = journal.Journal(learning.shadow_path(settings), settings.journal_max_hold, **kw)
+    j = journal.Journal(settings.journal_path, **kw)
+    sj = journal.Journal(learning.shadow_path(settings), **kw)
     before = {e.id: (e.current_stop or e.stop_loss, e.note) for e in j.entries if e.is_open}
     frames = dict(res.frames) if res is not None else {}
     missing = sorted((set(j.open_tickers()) | set(sj.open_tickers())) - set(frames))
@@ -123,7 +124,7 @@ def ml_loop() -> None:
 
 
 def position_actions(j: journal.Journal, before: dict, eff) -> list[str]:
-    """Polecenia dla otwartych pozycji: przesuń stop (trailing) albo zamknij, bo teza się zepsuła."""
+    """Polecenia dla otwartych pozycji: przesuń stop (trailing / stop na zysku) albo zamknij, bo teza się zepsuła."""
     out = []
     for e in j.entries:
         if not e.is_open or e.id not in before:
@@ -132,9 +133,11 @@ def position_actions(j: journal.Journal, before: dict, eff) -> list[str]:
         s = 1 if e.direction == "LONG" else -1
         if e.note == "TEZA_JUTRO" and old_note != "TEZA_JUTRO":
             out.append(f"🧭 {e.direction} {e.ticker}: trend odwrócił się przeciw pozycji - zamknij na najbliższym otwarciu")
-        elif eff.exit_mode == "trail" and e.current_stop and old_stop and \
+        elif (eff.exit_mode == "trail" or eff.be_trigger_r) and e.current_stop and old_stop and \
                 s * (e.current_stop - old_stop) > 0.002 * e.current_stop:
-            out.append(f"🔁 {e.direction} {e.ticker}: przesuń Stop Loss na {e.current_stop:g} (było {old_stop:g})")
+            on_profit = eff.exit_mode != "trail" and e.entry_price and s * (e.current_stop - e.entry_price) > 0
+            out.append(f"{'🔒' if on_profit else '🔁'} {e.direction} {e.ticker}: przesuń Stop Loss na {e.current_stop:g} "
+                       f"(było {old_stop:g})" + (" - pozycja zarobiła już swoje, stop na zysku" if on_profit else ""))
     return out
 
 
@@ -329,7 +332,7 @@ def cmd_bot(once: bool) -> None:
 
 
 def cmd_results() -> None:
-    j = journal.Journal(settings.journal_path, settings.journal_max_hold, **journal_kwargs())
+    j = journal.Journal(settings.journal_path, **journal_kwargs())
     tickers = j.open_tickers()
     if tickers:
         j.update(data.download(tickers, "1y", "1d", fallback=settings.data_fallback))

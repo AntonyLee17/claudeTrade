@@ -116,7 +116,7 @@ def build_dataset(frames: dict[str, pd.DataFrame], universe: dict[str, str], ben
                 v = mk.iloc[i]["long_ok" if s > 0 else "short_ok"]
                 m_ok = True if pd.isna(v) else bool(v)
             _, _, j, r, _ = simulate_exit(o, h, l, c, i, s, atr[i] * cfg.atr_stop_mult, cfg.reward_risk,
-                                          hold, cp, atr, reg, ep["trail_atr"], ep["thesis"])
+                                          hold, cp, atr, reg, ep["trail_atr"], ep["thesis"], ep["be_at"], ep["be_lock"])
             rows.append([str(d.index[i].date()), ticker, m, direction, abs(score[i]), r, j - i,
                          *directed(raw.iloc[i], direction, m_ok)])
             i = j + 1
@@ -458,11 +458,21 @@ def retrain(cfg: Settings, live_entries, frames: dict | None = None, universe: d
                 lv, lv_note = backtest.choose_levels(rows, target)
                 if lv and any(getattr(eff, k) != v for k, v in lv.items()):
                     eff = _learned(cfg, lv, lv_note, reset_since=True)
+                # drugi krok: limit sesji w pozycji dla wybranych TP/SL
+                h_rows = backtest.level_grid(frames, universe, benches, eff, backtest.hold_variants(eff))
+                hv, h_note = backtest.choose_levels(h_rows, target)
+                if hv and hv.get("journal_max_hold") != eff.journal_max_hold:
+                    best = next(r for r in h_rows if r["ustawienia"].get("journal_max_hold") == hv["journal_max_hold"])
+                    h_note = (f"limit czasu: {eff.journal_max_hold} → {hv['journal_max_hold']} sesji "
+                              f"({best['win_rate_%']}% wygranych, {best['sredni_R']:+.3f} R)")
+                    eff = _learned(cfg, {"journal_max_hold": hv["journal_max_hold"]}, h_note, reset_since=True)
+                    lv_note += "; " + h_note
                 level_note = lv_note
                 try:
                     Path(cfg.output_dir).mkdir(parents=True, exist_ok=True)
                     (Path(cfg.output_dir) / "skutecznosc.txt").write_text(
-                        backtest.format_levels(rows, target, cfg.ml_period) + "\n\nDecyzja: " + lv_note,
+                        backtest.format_levels(rows, target, cfg.ml_period) + "\n\nDecyzja: " + lv_note
+                        + "\n\n" + backtest.format_levels(h_rows, target, "limit czasu w pozycji"),
                         encoding="utf-8")
                 except OSError:
                     pass

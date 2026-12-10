@@ -36,13 +36,16 @@ class Trade:
 
 
 def exit_path(o, h, l, c, start: int, s: int, entry: float, sl: float, tp: float | None, risk: float,
-              max_hold: int, atr=None, regime=None, trail_atr: float = 0.0, thesis: bool = False):
+              max_hold: int, atr=None, regime=None, trail_atr: float = 0.0, thesis: bool = False,
+              be_at: float = 0.0, be_lock: float = 0.0):
     """Wspólna logika wyjścia (backtest, dane do ML, dziennik). Pozycja otwarta na świecy `start` po cenie entry.
 
     - Stop Loss: luka poza stop = realizacja po otwarciu. Jeśli w jednej świecy padłby i stop, i TP - liczymy stop.
     - trail_atr > 0: brak stałego TP; stop podąża za ceną (najlepsza cena od wejścia - trail_atr x ATR),
       a po zysku +1R nie spada poniżej ceny wejścia. Stop tylko się zacieśnia.
     - thesis: gdy reżim trendu odwróci się przeciw pozycji (zamknięcie świecy), wyjście na otwarciu następnej sesji.
+    - be_at > 0: gdy cena przejdzie +be_at R (po zamknięciu świecy), stop idzie na wejście + be_lock R
+      ("stop na zysku" - pozycja, która była już na plusie, nie kończy się stratą; be_lock zawiera koszty).
     Zwraca (cena wyjścia | None, powód, indeks świecy, aktualny stop). None = pozycja nadal otwarta
     (powód "open" albo "TEZA_JUTRO" - teza zepsuta, wyjście na najbliższym otwarciu)."""
     n = len(c)
@@ -51,15 +54,19 @@ def exit_path(o, h, l, c, start: int, s: int, entry: float, sl: float, tp: float
     for j in range(start, last):
         if (l[j] <= stop) if s > 0 else (h[j] >= stop):
             price = min(o[j], stop) if s > 0 else max(o[j], stop)
-            return float(price), ("SL" if stop == sl else "TRAIL"), j, stop
+            return float(price), ("SL" if stop == sl else "TRAIL" if trail_atr else "BE"), j, stop
         if tp is not None and ((h[j] >= tp) if s > 0 else (l[j] <= tp)):
             return float(max(o[j], tp) if s > 0 else min(o[j], tp)), "TP", j, stop
         if thesis and regime is not None and not np.isnan(regime[j]) and regime[j] * s < 0:
             if j + 1 < n:
                 return float(o[j + 1]), "TEZA", j + 1, stop
             return None, "TEZA_JUTRO", j, stop
-        if trail_atr and atr is not None and not np.isnan(atr[j]):
+        if trail_atr or be_at:
             best = max(best, h[j]) if s > 0 else min(best, l[j])
+        if be_at and s * (best - entry) >= be_at * risk:
+            lock = entry + s * be_lock * risk
+            stop = max(stop, lock) if s > 0 else min(stop, lock)
+        if trail_atr and atr is not None and not np.isnan(atr[j]):
             cand = best - s * trail_atr * atr[j]
             if s * (best - entry) >= risk:  # po +1R stop co najmniej na cenie wejścia
                 cand = max(cand, entry) if s > 0 else min(cand, entry)
@@ -73,18 +80,22 @@ def exit_params(cfg: Settings) -> dict:
     """Parametry wyjścia z ustawień: tryb stałego TP albo trailing stop, opcjonalnie wyjście przy zepsutej tezie."""
     trail = cfg.exit_mode == "trail"
     return {"trail_atr": cfg.trail_atr if trail else 0.0, "thesis": cfg.thesis_exit,
-            "max_hold": cfg.trail_max_hold if trail else cfg.journal_max_hold, "use_tp": not trail}
+            "max_hold": cfg.trail_max_hold if trail else cfg.journal_max_hold, "use_tp": not trail,
+            "be_at": cfg.be_trigger_r, "be_lock": cfg.be_lock_r if cfg.be_trigger_r else 0.0}
 
 
 def simulate_exit(o, h, l, c, i: int, s: int, risk: float, reward_risk: float, max_hold: int,
                   cost_pct: float, atr=None, regime=None, trail_atr: float = 0.0,
-                  thesis: bool = False) -> tuple[float, str, int, float, float]:
+                  thesis: bool = False, be_at: float = 0.0, be_lock: float = 0.0) -> tuple[float, str, int, float, float]:
     """Wejście po otwarciu świecy i+1. Zwraca (cena wyjścia, powód, indeks świecy wyjścia, wynik w R, wynik w %).
     Koniec danych przed wyjściem = wyjście po ostatnim zamknięciu. Używane też przez ml.py."""
     entry = o[i + 1]
     sl = entry - s * risk
     tp = None if trail_atr else entry + s * risk * reward_risk
-    price, reason, j, _ = exit_path(o, h, l, c, i + 1, s, entry, sl, tp, risk, max_hold, atr, regime, trail_atr, thesis)
+    if be_at:  # stop na zysku: zablokowany zysk netto, po kosztach
+        be_lock += entry * cost_pct / 100 / risk
+    price, reason, j, _ = exit_path(o, h, l, c, i + 1, s, entry, sl, tp, risk, max_hold, atr, regime, trail_atr, thesis,
+                                  be_at, be_lock)
     if price is None:
         price, reason, j = float(c[min(j, len(c) - 1)]), "czas", min(j, len(c) - 1)
     pct = s * (price - entry) / entry * 100 - cost_pct
@@ -93,7 +104,7 @@ def simulate_exit(o, h, l, c, i: int, s: int, risk: float, reward_risk: float, m
 
 
 def backtest_ticker(ticker: str, df: pd.DataFrame, cfg: Settings, bench_ret60: pd.Series | None = None,
-                    max_hold: int = 20, cost_pct: float | None = None, use_ichimoku: bool | None = None,
+                    max_hold: int | None = None, cost_pct: float | None = None, use_ichimoku: bool | None = None,
                     trend_filter: bool | None = None, market: pd.DataFrame | None = None,
                     scored: pd.DataFrame | None = None) -> list[Trade]:
     """market = riskguard.market_trend(indeks) - filtr kierunku rynku (gdy cfg.market_filter).
@@ -117,7 +128,7 @@ def backtest_ticker(ticker: str, df: pd.DataFrame, cfg: Settings, bench_ret60: p
         short_ok = mk["short_ok"].fillna(True).to_numpy(dtype=bool)
     idx = d.index
     ep = exit_params(cfg)
-    hold = ep["max_hold"] if ep["trail_atr"] else max_hold
+    hold = ep["max_hold"] if (ep["trail_atr"] or max_hold is None) else max_hold  # domyślnie JOURNAL_MAX_HOLD
     trades: list[Trade] = []
     i, n = 0, len(d)
     while i < n - 1:
@@ -136,7 +147,7 @@ def backtest_ticker(ticker: str, df: pd.DataFrame, cfg: Settings, bench_ret60: p
         s = 1 if direction == "LONG" else -1
         exit_price, reason, j, r_mult, pct = simulate_exit(o, h, l, c, i, s, atr[i] * cfg.atr_stop_mult,
                                                            cfg.reward_risk, hold, cost_pct, atr, reg,
-                                                           ep["trail_atr"], ep["thesis"])
+                                                           ep["trail_atr"], ep["thesis"], ep["be_at"], ep["be_lock"])
         trades.append(Trade(ticker, direction, str(idx[i + 1].date()), str(idx[j].date()),
                             round(o[i + 1], 2), round(exit_price, 2), round(r_mult, 2), round(pct, 2), reason))
         i = j + 1
@@ -321,27 +332,34 @@ def choose_exit(frames: dict[str, pd.DataFrame], universe: dict[str, str], bench
 # ------------------------------------------------------------------ dobór TP / SL pod cel skuteczności
 LEVEL_RR = [0.75, 1.0, 1.25, 1.5, 2.0]  # TP w wielokrotnościach ryzyka
 LEVEL_STOP = [1.5, 2.0, 2.5, 3.0]  # SL w wielokrotnościach ATR
+LEVEL_BE = [0.0, 0.75, 1.0]  # stop na zysku po +X R (0 = bez); tylko gdy X < TP
 LEVEL_MIN_TRADES = 30
 LEVEL_GAIN = 0.03  # zmiana na lepszy wariant tylko przy wyraźnej przewadze (R na transakcję)
 
 
 def level_variants(cfg: Settings) -> list[dict]:
-    """Siatka: TP x SL x wyjście przy zepsutej tezie. Zawsze stały TP (trailing z natury wygrywa rzadko).
+    """Siatka: TP x SL x stop na zysku x wyjście przy zepsutej tezie. Zawsze stały TP (trailing z natury wygrywa rzadko).
     Filtr zmienności (MAX_STOP_PCT) skalowany razem z SL: odcina te same zbyt zmienne spółki co teraz."""
     out = []
     scale = lambda sm: cfg.max_stop_pct * sm / cfg.atr_stop_mult  # noqa: E731
     for rr in LEVEL_RR:
         for sm in LEVEL_STOP:
             for th in (False, True):
-                out.append({"reward_risk": rr, "atr_stop_mult": sm, "thesis_exit": th, "exit_mode": "fixed",
-                            "max_stop_pct": round(min(15.0, max(3.0, scale(sm))), 1) if cfg.max_stop_pct <= 15
-                            else cfg.max_stop_pct})
+                for be in (b for b in LEVEL_BE if b < rr):
+                    out.append({"reward_risk": rr, "atr_stop_mult": sm, "thesis_exit": th, "exit_mode": "fixed",
+                                "be_trigger_r": be,
+                                "max_stop_pct": round(min(15.0, max(3.0, scale(sm))), 1) if cfg.max_stop_pct <= 15
+                                else cfg.max_stop_pct})
     return out
 
 
+LEVEL_HOLD = [10, 15, 20, 30, 40]  # limit sesji w pozycji (drugi krok, dla wybranych TP/SL)
+
+
 def level_grid(frames: dict[str, pd.DataFrame], universe: dict[str, str], benches: dict[str, str],
-               cfg: Settings) -> list[dict]:
-    """Każdy wariant TP/SL na tej samej historii. Zwraca [{"ustawienia", "obecny", statystyki z połowami}]."""
+               cfg: Settings, variants: list[dict] | None = None) -> list[dict]:
+    """Każdy wariant TP/SL na tej samej historii. Zwraca [{"ustawienia", "obecny", statystyki z połowami}].
+    variants = własna lista wariantów (domyślnie level_variants)."""
     bench_ret = {m: frames[b]["Close"].pct_change(60) for m, b in benches.items() if b in frames}
     markets = {m: riskguard.market_trend(frames[b]["Close"]) for m, b in benches.items() if b in frames}
     tickers = [(t, m) for t, m in universe.items() if t in frames and len(frames[t]) >= 260]
@@ -349,8 +367,12 @@ def level_grid(frames: dict[str, pd.DataFrame], universe: dict[str, str], benche
     all_dates = sorted({d for t, _ in tickers for d in frames[t].index})
     mid = str(all_dates[len(all_dates) // 2].date()) if all_dates else ""
     current = {"reward_risk": cfg.reward_risk, "atr_stop_mult": cfg.atr_stop_mult, "thesis_exit": cfg.thesis_exit,
-               "exit_mode": cfg.exit_mode, "max_stop_pct": cfg.max_stop_pct}
-    variants = [current] + [v for v in level_variants(cfg) if v != current]
+               "exit_mode": cfg.exit_mode, "be_trigger_r": cfg.be_trigger_r, "max_stop_pct": cfg.max_stop_pct}
+    if variants is not None:
+        current.update({k: getattr(cfg, k) for v in variants for k in v})
+    variants = [current] + [v for v in (level_variants(cfg) if variants is None else variants)
+                            if {**current, **v} != current]
+    variants = [variants[0]] + [{**current, **v} for v in variants[1:]]
     rows = []
     for v in variants:
         c = dataclasses.replace(cfg, **v)
@@ -375,8 +397,14 @@ def _meets(row: dict, target: float) -> bool:
 
 def level_label(v: dict) -> str:
     return (f"TP {v['reward_risk']:g}R, SL {v['atr_stop_mult']:g}×ATR"
+            + (f", stop na zysku po +{v['be_trigger_r']:g}R" if v.get("be_trigger_r") else "")
             + (", wyjście przy zepsutej tezie" if v.get("thesis_exit") else "")
+            + (f", maks. {v['journal_max_hold']} sesji" if v.get("journal_max_hold") else "")
             + (" (trailing)" if v.get("exit_mode") == "trail" else ""))
+
+
+def hold_variants(cfg: Settings) -> list[dict]:
+    return [{"journal_max_hold": h} for h in LEVEL_HOLD]
 
 
 def choose_levels(rows: list[dict], target: float) -> tuple[dict | None, str]:
@@ -409,7 +437,8 @@ def format_levels(rows: list[dict], target: float, period: str = "") -> str:
     cur = next((r for r in rows if r["obecny"]), None)
     seen, uniq = set(), []
     for r in good:  # wariant z tezą bez wpływu na wynik = ten sam wiersz, pokazujemy raz
-        key = (r["ustawienia"]["reward_risk"], r["ustawienia"]["atr_stop_mult"], r["transakcje"], r["sredni_R"])
+        key = (r["ustawienia"]["reward_risk"], r["ustawienia"]["atr_stop_mult"], r["ustawienia"].get("be_trigger_r"),
+               r["transakcje"], r["sredni_R"])
         if key not in seen or r["obecny"]:
             seen.add(key)
             uniq.append(r)
