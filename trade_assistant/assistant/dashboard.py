@@ -35,12 +35,15 @@ STATUS: dict = {"started": time.time(), "last_news": None, "last_scan": None, "n
 
 
 class Prices:
-    """Ceny na żywo (opóźnienie Yahoo ok. 15 min) dla indeksów, sygnałów i otwartych pozycji."""
+    """Ceny dla indeksów, sygnałów i otwartych pozycji: Yahoo (opóźnienie ok. 15 min) co 5 min,
+    a spółki z USA co do sekundy z Finnhub (assistant/live.py), gdy w .env jest FINNHUB_KEY."""
 
-    def __init__(self):
+    def __init__(self, live=None):
         self.lock = threading.Lock()
         self.data: dict[str, dict] = {}
+        self.prev: dict[str, float] = {}  # zamknięcie poprzedniej sesji - do zmiany % przy cenie na żywo
         self.updated: float | None = None
+        self.live = live
 
     def refresh(self, tickers: list[str], fallback: bool) -> None:
         if not tickers:
@@ -56,11 +59,19 @@ class Prices:
             last = float(close.iloc[-1])
             prev = float(close.iloc[-2]) if len(close) > 1 else last
             out[t] = {"price": last, "change_pct": (last / prev - 1) * 100 if prev else 0.0}
+            # poprzednia sesja względem dzisiaj: gdy dzisiejszej świecy jeszcze nie ma, to ostatnia
+            today = datetime.now().date()
+            self.prev[t] = prev if close.index[-1].date() >= today else last
         with self.lock:
             self.data.update(out)
             self.updated = time.time()
 
     def get(self, t: str) -> dict | None:
+        hit = self.live.get(t) if self.live is not None else None
+        if hit:
+            price, ts = hit
+            prev = self.prev.get(t)
+            return {"price": price, "change_pct": (price / prev - 1) * 100 if prev else None, "rt": True, "ts": ts}
         with self.lock:
             return self.data.get(t)
 
@@ -93,10 +104,11 @@ STOP = None  # ustawiane przez main.py (serve): wyłącza bota z panelu
 
 
 class App:
-    def __init__(self, cfg: Settings, analyst=None):
+    def __init__(self, cfg: Settings, analyst=None, live=None):
         self.cfg = cfg
         self.analyst = analyst
-        self.prices = Prices()
+        self.live = live
+        self.prices = Prices(live)
         self._charts: dict[str, tuple[float, dict]] = {}
         self.regimes: dict[str, int] = {}
         self._charts_lock = threading.Lock()
@@ -115,13 +127,32 @@ class App:
         n = 0
         while True:
             try:
-                self.prices.refresh(self.watched_tickers(), self.cfg.data_fallback)
+                watched = self.watched_tickers()
+                if self.live is not None:
+                    self.live.watch(watched)
+                self.prices.refresh(watched, self.cfg.data_fallback)
                 if n % 12 == 0:  # co godzinę
                     self.refresh_regimes()
             except Exception:  # noqa: BLE001
                 log.exception("Panel: odświeżanie cen")
             n += 1
             time.sleep(PRICE_REFRESH_SEC)
+
+    def live_status(self) -> str:
+        if self.live is None:
+            return ""
+        if self.live.connected:
+            return "na żywo (USA)"
+        return "łączę…" if not self.live.error else "brak połączenia: " + self.live.error[:80]
+
+    def live_prices(self, tickers: list[str]) -> dict:
+        """Lekkie API dla panelu (co 2 s): tylko ceny na żywo, bez czytania plików."""
+        out = {}
+        for t in tickers[:100]:
+            v = self.prices.get(t)
+            if v and v.get("rt"):
+                out[t] = {"price": v["price"], "change_pct": v.get("change_pct")}
+        return out
 
     def state(self) -> dict:
         cfg = self.cfg
@@ -134,7 +165,7 @@ class App:
             signals.append({**{k: s.get(k) for k in ("ticker", "market", "direction", "final_score", "price",
                                                      "stop_loss", "take_profit", "position_size", "risk_amount",
                                                      "reasons", "news_summary", "rsi")},
-                            "live": price, "change_pct": live.get("change_pct"),
+                            "live": price, "change_pct": live.get("change_pct"), "rt": bool(live.get("rt")),
                             "regime": self.regimes.get(s["ticker"], s.get("regime", 0)),
                             "progress": _progress(s["direction"], s["price"], s["stop_loss"], s["take_profit"], price)})
         positions, closed, stats = [], [], {}
@@ -153,7 +184,8 @@ class App:
                                       "signal_date": e.signal_date, "entry": ref, "stop_loss": stop_now,
                                       "note": "zamknij na otwarciu - trend odwrócił się" if e.note == "TEZA_JUTRO" else "",
                                       "take_profit": e.take_profit, "live": price, "sessions": e.sessions,
-                                      "change_pct": live.get("change_pct"),
+                                      "change_pct": live.get("change_pct"), "rt": bool(live.get("rt")),
+                                      "risk": risk, "first_stop": e.stop_loss,
                                       "regime": self.regimes.get(e.ticker),
                                       "r_now": round(s * (price - ref) / risk, 2) if price and risk else None,
                                       "progress": _progress(e.direction, ref, e.stop_loss, e.take_profit, price)})
@@ -172,6 +204,7 @@ class App:
             "now": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "status": {**STATUS, "scan_time": cfg.scan_time, "news_interval": cfg.news_interval_min,
                        "prices_updated": self.prices.updated,
+                       "live": self.live_status(),
                        "last_scan_day": last_scan_file.read_text().strip() if last_scan_file.exists() else ""},
             "account_size": cfg.account_size,
             "risk_pct": cfg.risk_per_trade_pct,
@@ -299,6 +332,9 @@ def make_handler(app: App):
                 return self._json({"error": "forbidden"}, 403)
             if url.path == "/api/state":
                 return self._json(app.state())
+            if url.path == "/api/prices":
+                ts = urllib.parse.parse_qs(url.query).get("t", [""])[0]
+                return self._json(app.live_prices([t for t in ts.split(",") if t]))
             if url.path == "/api/analyze":
                 t = urllib.parse.parse_qs(url.query).get("t", [""])[0].strip()
                 if not t:
@@ -346,9 +382,9 @@ def make_handler(app: App):
     return Handler
 
 
-def start(cfg: Settings, analyst=None, port: int | None = None) -> ThreadingHTTPServer | None:
+def start(cfg: Settings, analyst=None, port: int | None = None, live=None) -> ThreadingHTTPServer | None:
     """Uruchamia panel w tle. Zwraca serwer albo None, gdy port jest zajęty."""
-    app = App(cfg, analyst)
+    app = App(cfg, analyst, live)
     port = port or cfg.dashboard_port
     try:
         server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app))

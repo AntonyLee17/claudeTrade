@@ -132,6 +132,37 @@ def position_actions(j: journal.Journal, before: dict, eff) -> list[str]:
     return out
 
 
+def start_live_prices():
+    """Ceny na żywo z Finnhub (USA) dla panelu + alarmy SL/TP w Telegramie. Bez FINNHUB_KEY: None."""
+    from assistant import live
+
+    if not settings.finnhub_key:
+        return None
+    feed = live.LiveFeed(settings.finnhub_key).start()
+    if settings.live_alerts:
+        alerts = live.Alerts(lambda text: notifier.send_telegram(text, settings.telegram_token, settings.telegram_chat_id),
+                             Path(settings.output_dir) / "alarmy_na_zywo.json")
+        feed.listeners.append(alerts.check)
+
+        def positions_loop() -> None:  # co minutę: które pozycje są otwarte i gdzie mają SL/TP
+            while True:
+                try:
+                    if Path(settings.journal_path).exists():
+                        j = journal.Journal(settings.journal_path, settings.journal_max_hold)
+                        tp_on = settings.exit_mode != "trail"  # przy trailing stopie TP nie obowiązuje
+                        alerts.set_positions([{"id": e.id, "ticker": e.ticker, "direction": e.direction,
+                                               "sl": e.current_stop or e.stop_loss,
+                                               "tp": e.take_profit if tp_on else None}
+                                              for e in j.entries if e.status == "OTWARTA"])
+                except Exception:  # noqa: BLE001
+                    log.exception("Ceny na żywo: pozycje do alarmów")
+                time.sleep(60)
+
+        threading.Thread(target=positions_loop, name="alarmy", daemon=True).start()
+    log.info("Ceny na żywo (Finnhub) włączone dla spółek z USA")
+    return feed
+
+
 def backup_loop() -> None:
     """Wątek: raz dziennie kopia zapasowa output/ (dziennik, sito, model) poza folder bota."""
     from assistant import backup
@@ -379,7 +410,7 @@ def cmd_serve() -> None:
     telegram_bot.ML_TRAIN = lambda: ml_train(notify=False)  # komenda /trenuj
     telegram_bot.RESTART_FOR_UPDATE = restart_for_update  # komenda /aktualizuj
     dashboard.STOP = stop_bot  # przycisk "Wyłącz bota" w panelu
-    dashboard.start(settings, _analyst())
+    dashboard.start(settings, _analyst(), live=start_live_prices())
     ok, msg = ensure_desktop_shortcut()
     (log.info if ok else log.warning)("Ikona na pulpicie: %s", msg)
     notifier.send_telegram(
