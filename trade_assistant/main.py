@@ -23,7 +23,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from assistant import backtest, dashboard, learning, riskguard, data, journal, news_watch, notifier, scanner, sentiment, telegram_bot
+from assistant import backtest, dashboard, learning, ml, riskguard, data, journal, news_watch, notifier, scanner, sentiment, telegram_bot
 from assistant.config import settings
 from assistant.universe import BENCHMARKS, build_universe, market_of
 
@@ -76,6 +76,37 @@ def update_journal(res: scanner.ScanResult | None = None) -> str:
             log.info("Sito: %s", "; ".join(changes))
             text += ("\n\n" if text else "") + "🧠 Sito nauczyło się na wynikach:\n" + "\n".join("• " + c for c in changes)
     return text
+
+
+def ml_train(notify: bool = True) -> str:
+    """Trening modelu ML na historii + transakcjach bota. Zwraca opis wyniku (też na Telegram)."""
+    entries = journal.Journal(settings.journal_path, settings.journal_max_hold).entries + \
+        journal.Journal(learning.shadow_path(settings), settings.journal_max_hold).entries
+    model = ml.retrain(settings, entries)
+    text = ml.describe(settings, model)
+    if notify:
+        notifier.send_telegram(text, settings.telegram_token, settings.telegram_chat_id)
+    return text
+
+
+def ml_loop() -> None:
+    """Wątek: trenuje model ML od razu, gdy go nie ma, a potem co ML_RETRAIN_DAYS dni -
+    w nocy (0-7) albo w weekend, żeby nie spowalniać bota w trakcie sesji."""
+    time.sleep(120)  # najpierw niech wystartuje reszta bota
+    while True:
+        try:
+            now = datetime.now()
+            missing = ml.load(settings) is None
+            quiet = now.weekday() >= 5 or now.hour < 7
+            if ml.needs_training(settings) and (missing or quiet) and BUSY.acquire(timeout=600):
+                try:
+                    log.info("ML: trening modelu...")
+                    ml_train()
+                finally:
+                    BUSY.release()
+        except Exception:  # noqa: BLE001
+            log.exception("ML: trening modelu")
+        time.sleep(3600)
 
 
 def learning_loop() -> None:
@@ -291,6 +322,8 @@ def cmd_serve() -> None:
     threading.Thread(target=scan_scheduler, name="skan", daemon=True).start()
     threading.Thread(target=update_watcher, name="aktualizacje", daemon=True).start()
     threading.Thread(target=learning_loop, name="nauka", daemon=True).start()
+    threading.Thread(target=ml_loop, name="ml", daemon=True).start()
+    telegram_bot.ML_TRAIN = lambda: ml_train(notify=False)  # komenda /trenuj
     telegram_bot.RESTART_FOR_UPDATE = restart_for_update  # komenda /aktualizuj
     dashboard.start(settings, _analyst())
     ok, msg = ensure_desktop_shortcut()
@@ -355,7 +388,7 @@ def cmd_compare(period: str) -> None:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("command", choices=["scan", "run", "news", "bot", "wyniki", "serve", "backtest", "ikona", "porownanie",
-                                       "sito", "reset"])
+                                       "sito", "reset", "trenuj", "model"])
     p.add_argument("--once", action="store_true", help="news/bot: tylko jeden cykl")
     p.add_argument("--tickers", help="lista tickerów po przecinku (backtest)")
     p.add_argument("--period", default="5y", help="okres backtestu, np. 3y, 5y, 10y")
@@ -387,6 +420,10 @@ def main(argv: list[str] | None = None) -> int:
         cmd_icon()
     elif args.command == "porownanie":
         cmd_compare(args.period)
+    elif args.command == "trenuj":
+        print(ml_train(notify=False))
+    elif args.command == "model":
+        print(ml.describe(settings))
     elif args.command == "sito":
         print(learning.describe(settings))
     elif args.command == "reset":

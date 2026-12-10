@@ -13,6 +13,7 @@ Wynik liczony w R: 1R = odległość od ceny sygnału do Stop Loss. +2R = zysk d
 """
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
@@ -54,6 +55,7 @@ class Entry:
     adx: float | None = None
     regime: int = 0
     market_ok: bool = True
+    features: str = ""  # JSON z cechami sygnału - z nich uczy się model ML
 
     @property
     def stop_pct(self) -> float:
@@ -93,6 +95,7 @@ class Journal:
                 clean[k] = clean.get(k) or ""
             clean["sessions"] = int(clean.get("sessions") or 0)
             clean["code"] = clean.get("code") or ""
+            clean["features"] = clean.get("features") or ""
             clean["regime"] = int(clean.get("regime") or 0)
             mo = clean.get("market_ok")
             clean["market_ok"] = mo is None or str(mo).lower() in ("true", "1", "1.0")
@@ -116,7 +119,9 @@ class Journal:
                 continue
             e = Entry(eid, s.date, s.ticker, s.market, s.direction, s.price, s.stop_loss, s.take_profit,
                       s.final_score, s.news_score, code=c, adx=getattr(s, "adx", None),
-                      regime=int(getattr(s, "regime", 0) or 0), market_ok=bool(getattr(s, "market_ok", True)))
+                      regime=int(getattr(s, "regime", 0) or 0), market_ok=bool(getattr(s, "market_ok", True)),
+                      features=json.dumps([round(float(x), 5) for x in getattr(s, "features", [])])
+                      if getattr(s, "features", None) else "")
             self.entries.append(e)
             open_keys.add((s.ticker, s.direction))
             added.append(e)

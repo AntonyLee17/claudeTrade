@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import data, journal, learning, news, risk, riskguard, sentiment, verify
+from . import data, journal, learning, ml, news, risk, riskguard, sentiment, verify
 from .config import Settings
 from .signals import Signal, direction_from_score, explain, score_frame
 from .universe import BENCHMARKS, build_universe
@@ -89,6 +89,7 @@ def _make_signal(ticker: str, market: str, last: pd.Series, direction: str, fina
         news_score=tick_sent.score if tick_sent.source != "none" else None,
         news_summary=tick_sent.summary, headlines=[h.title for h in heads[:5]],
         regime=int(last["regime"]), market_ok=market_ok,
+        features=ml.directed(ml.raw_from_row(last), direction, market_ok).tolist(),
     )
 
 
@@ -196,7 +197,29 @@ def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: 
             continue
         signals.append(sig)
 
-    signals.sort(key=lambda x: abs(x.final_score), reverse=True)
+    # --- uczenie maszynowe: szansa zysku dla każdego sygnału; gdy model przeszedł test - odsiewa słabe ---
+    model = ml.load(cfg)
+    if model is not None:
+        kept_ml = []
+        for sig in signals:
+            sig.ml_prob = round(float(model.prob(np.array(sig.features))[0]), 3)
+            plus, minus = model.explain(np.array(sig.features))
+            note = f"model ML: szansa zysku {sig.ml_prob * 100:.0f}%"
+            if plus:
+                note += " (pomaga: " + ", ".join(plus) + (("; szkodzi: " + ", ".join(minus)) if minus else "") + ")"
+            elif minus:
+                note += " (szkodzi: " + ", ".join(minus) + ")"
+            sig.reasons.append(note)
+            if model.use and sig.ml_prob < model.cut:
+                skipped.append((sig.ticker, f"model ML: szansa {sig.ml_prob * 100:.0f}% < {model.cut * 100:.0f}%"))
+                shadows.append((sig, "ml"))
+                continue
+            kept_ml.append(sig)
+        signals = kept_ml
+    if model is not None and model.use:  # najpierw największa szansa (przy równych - mocniejsza ocena)
+        signals.sort(key=lambda x: (x.ml_prob or 0, abs(x.final_score)), reverse=True)
+    else:
+        signals.sort(key=lambda x: abs(x.final_score), reverse=True)
     by_ticker = {x.ticker: x for x in signals}
     signals, full = riskguard.select(signals[: cfg.max_signals], book, cfg)
     skipped += full

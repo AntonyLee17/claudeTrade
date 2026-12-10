@@ -35,6 +35,31 @@ class Trade:
     reason: str
 
 
+def simulate_exit(o, h, l, c, i: int, s: int, risk: float, reward_risk: float, max_hold: int,
+                  cost_pct: float) -> tuple[float, str, int, float, float]:
+    """Wejście po otwarciu świecy i+1, wyjście na SL / TP / po max_hold świecach.
+    Zwraca (cena wyjścia, powód, indeks świecy wyjścia, wynik w R, wynik w %). Używane też przez ml.py."""
+    n = len(c)
+    entry = o[i + 1]
+    sl = entry - s * risk
+    tp = entry + s * risk * reward_risk
+    exit_price, reason, j = None, "czas", i + 1
+    for j in range(i + 1, min(i + 1 + max_hold, n)):
+        hit_sl = l[j] <= sl if s > 0 else h[j] >= sl
+        hit_tp = h[j] >= tp if s > 0 else l[j] <= tp
+        if hit_sl:  # luka cenowa poza SL => realizacja po otwarciu
+            exit_price, reason = (min(o[j], sl) if s > 0 else max(o[j], sl)), "SL"
+            break
+        if hit_tp:
+            exit_price, reason = (max(o[j], tp) if s > 0 else min(o[j], tp)), "TP"
+            break
+    if exit_price is None:
+        exit_price = c[j]
+    pct = s * (exit_price - entry) / entry * 100 - cost_pct
+    r_mult = (s * (exit_price - entry) - entry * cost_pct / 100) / risk
+    return float(exit_price), reason, j, float(r_mult), float(pct)
+
+
 def backtest_ticker(ticker: str, df: pd.DataFrame, cfg: Settings, bench_ret60: pd.Series | None = None,
                     max_hold: int = 20, cost_pct: float = 0.2, use_ichimoku: bool | None = None,
                     trend_filter: bool | None = None, market: pd.DataFrame | None = None) -> list[Trade]:
@@ -69,29 +94,10 @@ def backtest_ticker(ticker: str, df: pd.DataFrame, cfg: Settings, bench_ret60: p
             i += 1
             continue
         s = 1 if direction == "LONG" else -1
-        entry = o[i + 1]
-        risk = atr[i] * cfg.atr_stop_mult
-        sl = entry - s * risk
-        tp = entry + s * risk * cfg.reward_risk
-        exit_price, reason, j = None, "czas", i + 1
-        for j in range(i + 1, min(i + 1 + max_hold, n)):
-            hit_sl = l[j] <= sl if s > 0 else h[j] >= sl
-            hit_tp = h[j] >= tp if s > 0 else l[j] <= tp
-            if hit_sl:
-                # luka cenowa poza SL => realizacja po otwarciu
-                exit_price = min(o[j], sl) if s > 0 else max(o[j], sl)
-                reason = "SL"
-                break
-            if hit_tp:
-                exit_price = max(o[j], tp) if s > 0 else min(o[j], tp)
-                reason = "TP"
-                break
-        if exit_price is None:
-            exit_price = c[j]
-        pct = s * (exit_price - entry) / entry * 100 - cost_pct
-        r_mult = (s * (exit_price - entry) - entry * cost_pct / 100) / risk
+        exit_price, reason, j, r_mult, pct = simulate_exit(o, h, l, c, i, s, atr[i] * cfg.atr_stop_mult,
+                                                           cfg.reward_risk, max_hold, cost_pct)
         trades.append(Trade(ticker, direction, str(idx[i + 1].date()), str(idx[j].date()),
-                            round(entry, 2), round(exit_price, 2), round(r_mult, 2), round(pct, 2), reason))
+                            round(o[i + 1], 2), round(exit_price, 2), round(r_mult, 2), round(pct, 2), reason))
         i = j + 1
     return trades
 
