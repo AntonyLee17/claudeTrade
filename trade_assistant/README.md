@@ -269,6 +269,18 @@ Od razu: napisz do bota `/aktualizuj` (albo po prostu „aktualizuj”).
 
 Aktualizacja **nie rusza** Twojego `.env`, dziennika ani folderu `output/`. Wyłączenie: `AUTO_UPDATE=false` w `.env`.
 
+## Ceny na żywo (USA)
+
+Domyślnie ceny w panelu są z Yahoo (opóźnienie ok. 15 min, odświeżane co 5 min). Z darmowym kluczem z
+[finnhub.io](https://finnhub.io) (`FINNHUB_KEY` w `.env`) ceny **spółek z USA** płyną co do sekundy:
+
+- w panelu przy cenie świeci zielona kropka, a cena, wynik w R i pasek postępu zmieniają się co 2 s;
+- gdy cena otwartej pozycji dotknie **Stop Loss** albo **Take Profit**, bot od razu pisze w Telegramie
+  (każdy poziom raz; wyłączenie: `LIVE_ALERTS=false`). Oficjalnie dziennik rozlicza pozycje i tak po zamknięciu sesji.
+
+GPW i DAX zostają z opóźnieniem: dane na żywo z tych giełd są płatne. Indeksy też są z Yahoo.
+Darmowe konto Finnhub śledzi do 50 spółek naraz - bot wybiera te z sygnałów i otwartych pozycji.
+
 ## Kopia zapasowa pamięci bota
 
 Cała wiedza bota (dziennik pozycji, sito, model ML) leży w `output/`. Aktualizacje jej nie ruszają, ale dysk może paść,

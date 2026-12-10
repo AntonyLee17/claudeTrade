@@ -85,6 +85,9 @@ class Settings:
     ml: bool = _env("ML", True)
     ml_period: str = _env("ML_PERIOD", "5y")  # ile historii do nauki
     ml_retrain_days: int = _env("ML_RETRAIN_DAYS", 7)
+    # --- Ceny na żywo co do sekundy (spółki z USA, assistant/live.py) - darmowy klucz z finnhub.io ---
+    finnhub_key: str = _env("FINNHUB_KEY", "")
+    live_alerts: bool = _env("LIVE_ALERTS", True)  # Telegram od razu, gdy cena dotknie SL/TP otwartej pozycji
     # --- Kopia zapasowa output/ (assistant/backup.py): raz dziennie, poza folderem bota ---
     backup: bool = _env("BACKUP", True)
     backup_dir: str = _env("BACKUP_DIR", "")  # puste = OneDrive\claudeTrade_kopie albo Dokumenty\claudeTrade_kopie
