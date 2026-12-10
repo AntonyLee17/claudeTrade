@@ -254,6 +254,11 @@ w osobnym oknie, jak aplikację. Jeśli bot nie działa, ikona najpierw go uruch
 Panel działa pod adresem `http://127.0.0.1:8765` i jest dostępny tylko z tego komputera.
 Odświeża się co 30 s, a ceny co 5 min (Yahoo, opóźnienie ok. 15 min). Port zmienisz w `.env`: `DASHBOARD_PORT`.
 
+**Bez okna konsoli.** Ikona uruchamia `assets/claudeTrade.vbs` przez `wscript.exe`: bot startuje w tle i nie widać
+żadnego czarnego okna. Wyłączasz go przyciskiem **⏻** w prawym górnym rogu panelu. Błędy bot zapisuje w `output/bot.log`.
+Starą ikonę (otwierała okno cmd) bot sam podmieni przy pierwszym starcie po aktualizacji; od razu: `python main.py ikona`.
+`claudeTrade.bat` i `start_bot.bat` nadal działają, jeśli wolisz widzieć okno.
+
 ## Automatyczne aktualizacje
 
 `start_bot.bat` przed każdym startem uruchamia `update.py`, który sprawdza, czy na GitHubie (gałąź `main`) jest nowa

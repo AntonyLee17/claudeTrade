@@ -89,6 +89,9 @@ CHART_RANGES = {"3m": 63, "6m": 126, "1y": 252, "2y": 504}
 CHART_CACHE_SEC = 5 * 60
 
 
+STOP = None  # ustawiane przez main.py (serve): wyłącza bota z panelu
+
+
 class App:
     def __init__(self, cfg: Settings, analyst=None):
         self.cfg = cfg
@@ -318,7 +321,14 @@ def make_handler(app: App):
             return self._json({"error": "not found"}, 404)
 
         def do_POST(self):  # noqa: N802
-            if self.path != "/api/chat" or not self._allowed():
+            if not self._allowed():
+                return self._json({"error": "forbidden"}, 403)
+            if self.path == "/api/stop":
+                if STOP is None:
+                    return self._json({"ok": False, "text": "Wyłączanie działa tylko w trybie serve."})
+                threading.Timer(0.5, STOP).start()  # najpierw odpowiedź, potem wyłączenie
+                return self._json({"ok": True})
+            if self.path != "/api/chat":
                 return self._json({"error": "forbidden"}, 403)
             try:
                 n = min(int(self.headers.get("Content-Length", 0)), 20000)

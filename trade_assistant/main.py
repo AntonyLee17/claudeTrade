@@ -258,6 +258,17 @@ def restart_for_update(sha: str) -> bool:
     os._exit(3)  # start_bot.bat: update.py + ponowny start
 
 
+def stop_bot() -> None:
+    """Wyłączenie z panelu (bot działa w tle bez okna). Kod 4 = start_bot.bat nie uruchamia go ponownie."""
+    import os
+
+    BUSY.acquire(timeout=300)  # nie przerywaj skanu w połowie zapisu
+    log.info("Wyłączenie bota z panelu")
+    notifier.send_telegram("⏻ Bot wyłączony z panelu. Włączysz go ikoną claudeTrade na pulpicie.",
+                           settings.telegram_token, settings.telegram_chat_id)
+    os._exit(4)
+
+
 def update_watcher() -> None:
     """Wątek: co UPDATE_CHECK_MIN minut sprawdza, czy na GitHubie jest nowa wersja."""
     import update
@@ -299,22 +310,25 @@ def ensure_desktop_shortcut(force: bool = False) -> tuple[bool, str]:
     import subprocess
 
     marker = Path(settings.output_dir) / "shortcut_done.txt"
+    version = "ukryty-start-v1"  # zmiana wersji = ikona tworzona od nowa przy następnym starcie
     if os.name != "nt":
         return False, "Ikona na pulpicie działa tylko na Windowsie."
-    if marker.exists() and not force:
+    if marker.exists() and marker.read_text().strip() == version and not force:
         return True, "Ikona była już utworzona."
     here = Path(__file__).resolve().parent
-    target, icon = here / "claudeTrade.bat", here / "assets" / "claudetrade.ico"
-    if not target.exists():
-        return False, f"Brak pliku {target} - najpierw zaktualizuj bota (python update.py)."
+    launcher, icon = here / "assets" / "claudeTrade.vbs", here / "assets" / "claudetrade.ico"
+    if not launcher.exists():
+        return False, f"Brak pliku {launcher} - najpierw zaktualizuj bota (python update.py)."
+    # wscript.exe uruchamia launcher bez żadnego okna konsoli
+    wscript = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "wscript.exe"
     q = lambda p: str(p).replace("'", "''")  # noqa: E731 - cudzysłów w ścieżce dla PowerShella
     ps = (
         "$d=[Environment]::GetFolderPath('Desktop');"
         "$l=Join-Path $d 'claudeTrade.lnk';"
         "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($l);"
-        f"$s.TargetPath='{q(target)}';$s.WorkingDirectory='{q(here)}';"
+        f"$s.TargetPath='{q(wscript)}';$s.Arguments='\"{q(launcher)}\"';$s.WorkingDirectory='{q(here)}';"
         + (f"$s.IconLocation='{q(icon)},0';" if icon.exists() else "")
-        + "$s.WindowStyle=7;$s.Description='claudeTrade - panel sygnalow i newsow';$s.Save();Write-Output $l"
+        + "$s.WindowStyle=1;$s.Description='claudeTrade - panel sygnalow i newsow';$s.Save();Write-Output $l"
     )
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
@@ -324,7 +338,7 @@ def ensure_desktop_shortcut(force: bool = False) -> tuple[bool, str]:
     if r.returncode != 0:
         return False, f"PowerShell zgłosił błąd: {(r.stderr or r.stdout).strip()[:500]}"
     marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text("ok")
+    marker.write_text(version)
     return True, f"Utworzono ikonę: {r.stdout.strip()}"
 
 
@@ -348,6 +362,7 @@ def cmd_serve() -> None:
     threading.Thread(target=ml_loop, name="ml", daemon=True).start()
     telegram_bot.ML_TRAIN = lambda: ml_train(notify=False)  # komenda /trenuj
     telegram_bot.RESTART_FOR_UPDATE = restart_for_update  # komenda /aktualizuj
+    dashboard.STOP = stop_bot  # przycisk "Wyłącz bota" w panelu
     dashboard.start(settings, _analyst())
     ok, msg = ensure_desktop_shortcut()
     (log.info if ok else log.warning)("Ikona na pulpicie: %s", msg)
@@ -356,7 +371,7 @@ def cmd_serve() -> None:
         f"• sygnały LONG/SHORT w dni robocze o {settings.scan_time}\n• sam się aktualizuję, gdy jest nowa wersja\n"
         f"• panel na komputerze: ikona claudeTrade na pulpicie",
         settings.telegram_token, settings.telegram_chat_id)
-    log.info("Bot działa. Zostaw to okno otwarte. Zamknięcie okna = wyłączenie bota.")
+    log.info("Bot działa w tle. Wyłączenie: przycisk ⏻ w panelu (albo zamknięcie tego okna).")
     cmd_bot(once=False)
 
 
@@ -424,6 +439,17 @@ def main(argv: list[str] | None = None) -> int:
             pass
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
+    if args.command == "serve":  # bot działa bez okna - błędy zapisujemy do output/bot.log
+        from logging.handlers import RotatingFileHandler
+
+        try:
+            Path(settings.output_dir).mkdir(parents=True, exist_ok=True)
+            fh = RotatingFileHandler(Path(settings.output_dir) / "bot.log", maxBytes=2_000_000,
+                                     backupCount=2, encoding="utf-8")
+            fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S"))
+            logging.getLogger().addHandler(fh)
+        except OSError:
+            pass
     for noisy in ("yfinance", "urllib3", "httpx", "peewee"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
