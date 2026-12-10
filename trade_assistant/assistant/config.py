@@ -85,6 +85,10 @@ class Settings:
     ml: bool = _env("ML", True)
     ml_period: str = _env("ML_PERIOD", "5y")  # ile historii do nauki
     ml_retrain_days: int = _env("ML_RETRAIN_DAYS", 7)
+    # --- Kopia zapasowa output/ (assistant/backup.py): raz dziennie, poza folderem bota ---
+    backup: bool = _env("BACKUP", True)
+    backup_dir: str = _env("BACKUP_DIR", "")  # puste = OneDrive\claudeTrade_kopie albo Dokumenty\claudeTrade_kopie
+    backup_keep: int = _env("BACKUP_KEEP", 30)  # ile ostatnich dziennych kopii trzymać
     learning_dummy_end: bool = False  # (pole techniczne, nieużywane)  # uczące się sito: progi same się dostosowują (assistant/learning.py)
 
     # --- Newsy / sentyment ---

@@ -73,6 +73,7 @@ Skróty (działają też bez Claude):
 /model - model uczenia maszynowego: jak sprawdza się na teście
 /trenuj - wytrenuj model ML od nowa (kilka minut)
 /sito - czego nauczyło się sito (progi, wyniki odrzuconych sygnałów)
+/kopia - kopie zapasowe pamięci bota (/kopia teraz - zrób od razu)
 /reset - wyzeruj pozycje bota i zacznij od nowa (stary dziennik zostaje w archiwum)
 /aktualizuj - pobierz nową wersję bota od razu
 /pomoc - ta lista
@@ -293,6 +294,13 @@ def handle(text: str, cfg: Settings, analyst, reply, chat=None) -> None:
             return
         reply("⏳ Trenuję model na historii z kilku lat i transakcjach bota - to potrwa kilka minut.")
         reply(ML_TRAIN())
+        return
+    if cmd == "/kopia":
+        from . import backup
+
+        if arg.strip().lower() == "teraz":
+            reply(backup.make_backup(cfg)[1])
+        reply(backup.describe(cfg))
         return
     if cmd == "/sito":
         reply(learning.describe(cfg))

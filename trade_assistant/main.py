@@ -132,6 +132,21 @@ def position_actions(j: journal.Journal, before: dict, eff) -> list[str]:
     return out
 
 
+def backup_loop() -> None:
+    """Wątek: raz dziennie kopia zapasowa output/ (dziennik, sito, model) poza folder bota."""
+    from assistant import backup
+
+    time.sleep(120)  # po starcie, gdy bot już się rozkręcił
+    while True:
+        try:
+            if backup.needs_backup(settings):
+                with BUSY:  # nie w trakcie zapisu skanu
+                    backup.make_backup(settings)
+        except Exception:  # noqa: BLE001
+            log.exception("Kopia zapasowa")
+        time.sleep(3600)
+
+
 def learning_loop() -> None:
     """Wątek: w dni robocze co godzinę (9-22) rozlicza pozycje i cienie na bieżących cenach i uczy sito -
     bot uczy się w trakcie sesji, a nie tylko przy wieczornym skanie."""
@@ -360,6 +375,7 @@ def cmd_serve() -> None:
     threading.Thread(target=update_watcher, name="aktualizacje", daemon=True).start()
     threading.Thread(target=learning_loop, name="nauka", daemon=True).start()
     threading.Thread(target=ml_loop, name="ml", daemon=True).start()
+    threading.Thread(target=backup_loop, name="kopia", daemon=True).start()
     telegram_bot.ML_TRAIN = lambda: ml_train(notify=False)  # komenda /trenuj
     telegram_bot.RESTART_FOR_UPDATE = restart_for_update  # komenda /aktualizuj
     dashboard.STOP = stop_bot  # przycisk "Wyłącz bota" w panelu
@@ -426,7 +442,7 @@ def cmd_compare(period: str) -> None:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("command", choices=["scan", "run", "news", "bot", "wyniki", "serve", "backtest", "ikona", "porownanie",
-                                       "sito", "reset", "trenuj", "model"])
+                                       "sito", "reset", "trenuj", "model", "kopia", "przywroc"])
     p.add_argument("--once", action="store_true", help="news/bot: tylko jeden cykl")
     p.add_argument("--tickers", help="lista tickerów po przecinku (backtest)")
     p.add_argument("--period", default="5y", help="okres backtestu, np. 3y, 5y, 10y")
@@ -473,6 +489,17 @@ def main(argv: list[str] | None = None) -> int:
         print(ml_train(notify=False))
     elif args.command == "model":
         print(ml.describe(settings))
+    elif args.command == "kopia":
+        from assistant import backup
+
+        print(backup.make_backup(settings)[1])
+        print(backup.describe(settings))
+    elif args.command == "przywroc":
+        from assistant import backup
+
+        print(backup.describe(settings))
+        if input("Przywrócić najnowszą kopię? Bot musi być wyłączony. Wpisz tak: ").strip().lower() == "tak":
+            print(backup.restore(settings)[1])
     elif args.command == "sito":
         print(learning.describe(settings))
     elif args.command == "reset":
