@@ -218,8 +218,9 @@ Odświeża się co 30 s, a ceny co 5 min (Yahoo, opóźnienie ok. 15 min). Port 
 
 `start_bot.bat` przed każdym startem uruchamia `update.py`, który sprawdza, czy na GitHubie (gałąź `main`) jest nowa
 wersja. Jeśli jest, pobiera ją i podmienia pliki programu (`assistant/`, `main.py`, `requirements.txt`...).
-W razie potrzeby doinstalowuje nowe biblioteki. Działający bot sprawdza to też co godzinę: gdy pojawi się nowa wersja,
+W razie potrzeby doinstalowuje nowe biblioteki. Działający bot sprawdza to też co 10 minut: gdy pojawi się nowa wersja,
 pisze w Telegramie „🔄 aktualizuję się” i po minucie wraca już z nową wersją. Nie dzieje się to w trakcie wieczornego skanu.
+Od razu: napisz do bota `/aktualizuj` (albo po prostu „aktualizuj”).
 
 Aktualizacja **nie rusza** Twojego `.env`, dziennika ani folderu `output/`. Wyłączenie: `AUTO_UPDATE=false` w `.env`.
 

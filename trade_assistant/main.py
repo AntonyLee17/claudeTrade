@@ -152,26 +152,32 @@ def scan_due(now: datetime, scan_time: str, last_scan: str) -> bool:
 
 
 BUSY = threading.Lock()  # trwa wieczorny skan - nie restartuj wtedy bota do aktualizacji
-UPDATE_CHECK_MIN = 60
+UPDATE_CHECK_MIN = 10  # nowa wersja dociera najpóźniej po ok. 10 minutach
+
+
+def restart_for_update(sha: str) -> bool:
+    """Kończy program, żeby start_bot.bat pobrał nową wersję (update.py) i uruchomił bota od nowa.
+    Zwraca False, gdy trwa wieczorny skan - wtedy restart przy następnym sprawdzeniu."""
+    import os
+
+    if not BUSY.acquire(blocking=False):
+        return False
+    log.info("Jest nowa wersja bota (%s) - restart i aktualizacja", sha[:7])
+    notifier.send_telegram("🔄 Jest nowa wersja bota - aktualizuję się, wracam za ok. minutę.",
+                           settings.telegram_token, settings.telegram_chat_id)
+    os._exit(3)  # start_bot.bat: update.py + ponowny start
 
 
 def update_watcher() -> None:
-    """Wątek: co godzinę sprawdza, czy na GitHubie jest nowa wersja. Jeśli tak - kończy program,
-    a start_bot.bat po 30 s uruchamia update.py (pobranie nowej wersji) i bota od nowa."""
-    import os
-
+    """Wątek: co UPDATE_CHECK_MIN minut sprawdza, czy na GitHubie jest nowa wersja."""
     import update
 
     while True:
         time.sleep(UPDATE_CHECK_MIN * 60)
         try:
             sha = update.update_available()
-            if not sha or not BUSY.acquire(blocking=False):
-                continue
-            log.info("Jest nowa wersja bota (%s) - restart i aktualizacja", sha[:7])
-            notifier.send_telegram("🔄 Jest nowa wersja bota - aktualizuję się, wracam za ok. minutę.",
-                                   settings.telegram_token, settings.telegram_chat_id)
-            os._exit(3)  # start_bot.bat: update.py + ponowny start
+            if sha:
+                restart_for_update(sha)
         except Exception:  # noqa: BLE001
             log.exception("Sprawdzanie aktualizacji")
 
@@ -248,6 +254,7 @@ def cmd_serve() -> None:
     threading.Thread(target=cmd_news, args=(False,), name="newsy", daemon=True).start()
     threading.Thread(target=scan_scheduler, name="skan", daemon=True).start()
     threading.Thread(target=update_watcher, name="aktualizacje", daemon=True).start()
+    telegram_bot.RESTART_FOR_UPDATE = restart_for_update  # komenda /aktualizuj
     dashboard.start(settings, _analyst())
     ok, msg = ensure_desktop_shortcut()
     (log.info if ok else log.warning)("Ikona na pulpicie: %s", msg)
