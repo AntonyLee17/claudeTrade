@@ -80,8 +80,21 @@ def test_panel_uses_live_price(tmp_path, monkeypatch):
         st = json.loads(urllib.request.urlopen(req, timeout=5).read())
         sig = st["scan"]["signals"][0]
         assert sig["live"] == 110.0 and sig["rt"] is True and sig["progress"] == 50
-        assert st["status"]["live"] == "na żywo (USA)"
+        assert st["status"]["live"] == "na żywo (USA, waluty)"
         req = urllib.request.Request("http://127.0.0.1:8794/api/prices?t=NVDA,PKN.WA", headers={"X-ClaudeTrade": "1"})
         assert json.loads(urllib.request.urlopen(req, timeout=5).read()) == {"NVDA": {"price": 110.0, "change_pct": None}}
     finally:
         server.shutdown()
+
+
+def test_fx_live():
+    f = live.LiveFeed("klucz")
+    f._ws, f.connected = FakeWS(), True
+    f.watch(["USDPLN=X", "EURPLN=X", "WIG20.WA", "SPY"])
+    assert sorted(m["symbol"] for m in f._ws.sent) == ["OANDA:EUR_PLN", "OANDA:USD_PLN", "SPY"]
+    f.on_message(json.dumps({"type": "trade", "data": [{"s": "OANDA:USD_PLN", "p": 3.6123, "t": time.time() * 1000}]}))
+    assert f.get("USDPLN=X")[0] == 3.6123
+    p = dashboard.Prices(f)
+    p.prev["USDPLN=X"] = 3.6
+    v = p.get("USDPLN=X")
+    assert v["rt"] and round(v["change_pct"], 3) == round((3.6123 / 3.6 - 1) * 100, 3)

@@ -142,7 +142,7 @@ class App:
         if self.live is None:
             return ""
         if self.live.connected:
-            return "na żywo (USA)"
+            return "na żywo (USA, waluty)"
         return "łączę…" if not self.live.error else "brak połączenia: " + self.live.error[:80]
 
     def live_prices(self, tickers: list[str]) -> dict:
@@ -197,7 +197,7 @@ class App:
         for name, t in INDICES:
             live = self.prices.get(t)
             if live:
-                indices.append({"name": name, "ticker": t, **live})
+                indices.append({"name": name, "ticker": t, **live, "rt": bool(live.get("rt"))})
         feed = _read_json(out_dir / "news_feed.json", [])[:80]
         last_scan_file = out_dir / "last_scan.txt"
         return {

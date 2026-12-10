@@ -1,4 +1,4 @@
-"""Ceny na żywo co do sekundy dla spółek z USA (Finnhub, darmowy klucz: finnhub.io).
+"""Ceny na żywo co do sekundy dla spółek z USA i kursów USD/PLN, EUR/PLN (Finnhub, darmowy klucz: finnhub.io).
 
 Stałe połączenie websocket: Finnhub przysyła każdą transakcję na giełdzie, więc cena w panelu zmienia się
 na bieżąco, a bot od razu pisze w Telegramie, gdy cena otwartej pozycji dotknie Stop Loss albo Take Profit.
@@ -17,6 +17,8 @@ log = logging.getLogger(__name__)
 
 WS_URL = "wss://ws.finnhub.io?token={key}"
 MAX_SYMBOLS = 50  # limit darmowego konta Finnhub
+# kursy walut na żywo (Finnhub forex): ticker Yahoo -> symbol Finnhub
+FX = {"USDPLN=X": "OANDA:USD_PLN", "EURPLN=X": "OANDA:EUR_PLN"}
 
 
 def is_us(ticker: str) -> bool:
@@ -39,12 +41,14 @@ class LiveFeed:
     # ------------------------------------------------------------ dane
     def get(self, ticker: str, max_age: float = 4 * 3600) -> tuple[float, float] | None:
         with self.lock:
-            hit = self.prices.get(ticker)
+            hit = self.prices.get(FX.get(ticker, ticker))
         return hit if hit and time.time() - hit[1] <= max_age else None
 
     def watch(self, tickers) -> None:
-        """Ustala listę śledzonych spółek (tylko USA, max 50). Zmiany wysyła od razu, gdy jest połączenie."""
-        want = sorted({t for t in tickers if is_us(t)})[:MAX_SYMBOLS]
+        """Ustala listę śledzonych spółek (USA + kursy PLN, max 50). Zmiany wysyła od razu, gdy jest połączenie."""
+        tickers = list(tickers)
+        fx = sorted({FX[t] for t in tickers if t in FX})
+        want = fx + sorted({t for t in tickers if is_us(t)})[:MAX_SYMBOLS - len(fx)]
         with self.lock:
             self.wanted = set(want)
         self._sync()
