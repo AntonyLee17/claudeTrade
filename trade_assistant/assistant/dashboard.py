@@ -28,7 +28,7 @@ log = logging.getLogger(__name__)
 
 INDICES = [("S&P 500", "SPY"), ("Nasdaq 100", "QQQ"), ("WIG20", "WIG20.WA"), ("DAX", "^GDAXI"),
            ("USD/PLN", "USDPLN=X"), ("EUR/PLN", "EURPLN=X")]
-PRICE_REFRESH_SEC = 5 * 60
+PRICE_REFRESH_SEC = 60  # Yahoo (GPW, DAX, indeksy) co minutę; USA z Finnhub na żywo
 
 # stan bota - uzupełniany przez main.py (serve)
 STATUS: dict = {"started": time.time(), "last_news": None, "last_scan": None, "news_count": 0}
@@ -97,7 +97,7 @@ def _progress(direction: str, entry: float, sl: float, tp: float, price: float |
 
 
 CHART_RANGES = {"3m": 63, "6m": 126, "1y": 252, "2y": 504}
-CHART_CACHE_SEC = 5 * 60
+CHART_CACHE_SEC = 60  # wykres otwarty w panelu odświeża się co minutę
 
 
 STOP = None  # ustawiane przez main.py (serve): wyłącza bota z panelu
@@ -131,7 +131,7 @@ class App:
                 if self.live is not None:
                     self.live.watch(watched)
                 self.prices.refresh(watched, self.cfg.data_fallback)
-                if n % 12 == 0:  # co godzinę
+                if n % 60 == 0:  # co godzinę
                     self.refresh_regimes()
             except Exception:  # noqa: BLE001
                 log.exception("Panel: odświeżanie cen")
