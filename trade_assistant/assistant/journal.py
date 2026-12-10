@@ -13,6 +13,7 @@ Wynik liczony w R: 1R = odległość od ceny sygnału do Stop Loss. +2R = zysk d
 """
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
@@ -49,6 +50,16 @@ class Entry:
     r_multiple: float | None = None
     pct: float | None = None
     last_price: float | None = None  # bieżąca cena (dla otwartych)
+    # cechy sygnału - z nich uczy się sito (assistant/learning.py)
+    code: str = ""  # dziennik cieni: dlaczego sito odrzuciło sygnał (score/adx/stop/market/news/limit/sito)
+    adx: float | None = None
+    regime: int = 0
+    market_ok: bool = True
+    features: str = ""  # JSON z cechami sygnału - z nich uczy się model ML
+
+    @property
+    def stop_pct(self) -> float:
+        return abs(self.signal_price - self.stop_loss) / self.signal_price * 100 if self.signal_price else 0.0
 
     @property
     def is_open(self) -> bool:
@@ -83,6 +94,11 @@ class Journal:
             for k in ("entry_date", "exit_date"):
                 clean[k] = clean.get(k) or ""
             clean["sessions"] = int(clean.get("sessions") or 0)
+            clean["code"] = clean.get("code") or ""
+            clean["features"] = clean.get("features") or ""
+            clean["regime"] = int(clean.get("regime") or 0)
+            mo = clean.get("market_ok")
+            clean["market_ok"] = mo is None or str(mo).lower() in ("true", "1", "1.0")
             self.entries.append(Entry(**clean))
 
     def save(self) -> None:
@@ -91,16 +107,21 @@ class Journal:
         pd.DataFrame([asdict(e) for e in self.entries], columns=cols).to_csv(self.path, index=False)
 
     # ---------------------------------------------------------------- dopisywanie sygnałów
-    def add_signals(self, signals: list[Signal]) -> list[Entry]:
+    def add_signals(self, signals: list[Signal], code: str | list[str] = "") -> list[Entry]:
+        """code: powód odrzucenia (dziennik cieni) - jeden dla wszystkich albo lista równa liczbie sygnałów."""
+        codes = code if isinstance(code, list) else [code] * len(signals)
         open_keys = {(e.ticker, e.direction) for e in self.entries if e.is_open}
         known_ids = {e.id for e in self.entries}
         added = []
-        for s in signals:
+        for s, c in zip(signals, codes):
             eid = f"{s.date}:{s.ticker}:{s.direction}"
             if (s.ticker, s.direction) in open_keys or eid in known_ids:
                 continue
             e = Entry(eid, s.date, s.ticker, s.market, s.direction, s.price, s.stop_loss, s.take_profit,
-                      s.final_score, s.news_score)
+                      s.final_score, s.news_score, code=c, adx=getattr(s, "adx", None),
+                      regime=int(getattr(s, "regime", 0) or 0), market_ok=bool(getattr(s, "market_ok", True)),
+                      features=json.dumps([round(float(x), 5) for x in getattr(s, "features", [])])
+                      if getattr(s, "features", None) else "")
             self.entries.append(e)
             open_keys.add((s.ticker, s.direction))
             added.append(e)

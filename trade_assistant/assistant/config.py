@@ -74,6 +74,12 @@ class Settings:
     max_per_market: int = _env("MAX_PER_MARKET", 3)  # us / pl / de
     max_same_direction: int = _env("MAX_SAME_DIRECTION", 4)  # nie więcej niż X pozycji LONG (albo SHORT) naraz
     risk_brake: bool = _env("RISK_BRAKE", True)  # po serii strat ryzyko na transakcję o połowę
+    learning: bool = _env("LEARNING", True)
+    # --- Uczenie maszynowe (assistant/ml.py): model szansy zysku, trenowany co tydzień ---
+    ml: bool = _env("ML", True)
+    ml_period: str = _env("ML_PERIOD", "5y")  # ile historii do nauki
+    ml_retrain_days: int = _env("ML_RETRAIN_DAYS", 7)
+    learning_dummy_end: bool = False  # (pole techniczne, nieużywane)  # uczące się sito: progi same się dostosowują (assistant/learning.py)
 
     # --- Newsy / sentyment ---
     use_news: bool = _env("USE_NEWS", True)

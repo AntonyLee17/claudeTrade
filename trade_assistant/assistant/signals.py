@@ -124,6 +124,9 @@ class Signal:
     news_summary: str = ""
     headlines: list[str] = field(default_factory=list)
     regime: int = 0  # 2 mocny wzrostowy .. -2 mocny spadkowy (indicators.regime)
+    market_ok: bool = True  # kierunek zgodny z indeksem (riskguard.market_trend)
+    features: list[float] = field(default_factory=list)  # cechy dla modelu ML (ml.FEATURES)
+    ml_prob: float | None = None  # szansa zysku wg modelu ML
 
     def to_dict(self) -> dict:
         return asdict(self)

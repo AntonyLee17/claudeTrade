@@ -23,7 +23,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from assistant import backtest, dashboard, riskguard, data, journal, news_watch, notifier, scanner, sentiment, telegram_bot
+from assistant import backtest, dashboard, learning, ml, riskguard, data, journal, news_watch, notifier, scanner, sentiment, telegram_bot
 from assistant.config import settings
 from assistant.universe import BENCHMARKS, build_universe, market_of
 
@@ -49,18 +49,84 @@ def _already_sent(res: scanner.ScanResult) -> list:
     return fresh
 
 
-def update_journal(res: scanner.ScanResult) -> str:
-    """Rozlicza otwarte sygnały z dziennika i dopisuje nowe. Zwraca tekst o zamkniętych pozycjach."""
+def update_journal(res: scanner.ScanResult | None = None) -> str:
+    """Rozlicza dziennik pozycji i dziennik cieni (odrzucone sygnały), dopisuje nowe sygnały ze skanu,
+    a potem sito uczy się na wynikach. Zwraca tekst dla użytkownika: rozliczone pozycje i zmiany sita."""
     j = journal.Journal(settings.journal_path, settings.journal_max_hold)
-    closed = []
-    tickers = j.open_tickers()
-    if tickers:
-        frames = data.download(tickers, "1y", "1d", fallback=settings.data_fallback)
-        closed = j.update(frames)
-    added = j.add_signals(res.signals)
+    sj = journal.Journal(learning.shadow_path(settings), settings.journal_max_hold)
+    frames = dict(res.frames) if res is not None else {}
+    missing = sorted((set(j.open_tickers()) | set(sj.open_tickers())) - set(frames))
+    if missing:
+        frames.update(data.download(missing, "6mo", "1d", fallback=settings.data_fallback))
+    closed = j.update(frames)
+    shadow_closed = sj.update(frames)
+    added = []
+    if res is not None:
+        added = j.add_signals(res.signals)
+        sj.add_signals([sig for sig, _ in res.shadows], [code for _, code in res.shadows])
     j.save()
-    log.info("Dziennik: %d rozliczonych, %d nowych, %d w toku", len(closed), len(added), len(j.open_tickers()))
-    return journal.format_closed(closed)
+    sj.save()
+    log.info("Dziennik: %d rozliczonych, %d nowych, %d w toku; cienie: %d rozliczonych, %d w toku",
+             len(closed), len(added), len(j.open_tickers()), len(shadow_closed), len(sj.open_tickers()))
+    text = journal.format_closed(closed)
+    if settings.learning:
+        state, changes = learning.learn(settings, j.entries, sj.entries)
+        learning.save_state(settings, state)
+        if changes:
+            log.info("Sito: %s", "; ".join(changes))
+            text += ("\n\n" if text else "") + "🧠 Sito nauczyło się na wynikach:\n" + "\n".join("• " + c for c in changes)
+    return text
+
+
+def ml_train(notify: bool = True) -> str:
+    """Trening modelu ML na historii + transakcjach bota. Zwraca opis wyniku (też na Telegram)."""
+    entries = journal.Journal(settings.journal_path, settings.journal_max_hold).entries + \
+        journal.Journal(learning.shadow_path(settings), settings.journal_max_hold).entries
+    model = ml.retrain(settings, entries)
+    text = ml.describe(settings, model)
+    if notify:
+        notifier.send_telegram(text, settings.telegram_token, settings.telegram_chat_id)
+    return text
+
+
+def ml_loop() -> None:
+    """Wątek: trenuje model ML od razu, gdy go nie ma, a potem co ML_RETRAIN_DAYS dni -
+    w nocy (0-7) albo w weekend, żeby nie spowalniać bota w trakcie sesji."""
+    time.sleep(120)  # najpierw niech wystartuje reszta bota
+    while True:
+        try:
+            now = datetime.now()
+            missing = ml.load(settings) is None
+            quiet = now.weekday() >= 5 or now.hour < 7
+            if ml.needs_training(settings) and (missing or quiet) and BUSY.acquire(timeout=600):
+                try:
+                    log.info("ML: trening modelu...")
+                    ml_train()
+                finally:
+                    BUSY.release()
+        except Exception:  # noqa: BLE001
+            log.exception("ML: trening modelu")
+        time.sleep(3600)
+
+
+def learning_loop() -> None:
+    """Wątek: w dni robocze co godzinę (9-22) rozlicza pozycje i cienie na bieżących cenach i uczy sito -
+    bot uczy się w trakcie sesji, a nie tylko przy wieczornym skanie."""
+    while True:
+        time.sleep(LEARN_EVERY_MIN * 60)
+        now = datetime.now()
+        if now.weekday() >= 5 or not 9 <= now.hour <= 22:
+            continue
+        if not BUSY.acquire(timeout=600):
+            continue
+        try:
+            text = update_journal()
+            if text:
+                notifier.send_telegram(text, settings.telegram_token, settings.telegram_chat_id)
+        except Exception:  # noqa: BLE001
+            log.exception("Nauka sita w trakcie sesji")
+        finally:
+            BUSY.release()
 
 
 def cmd_scan(only_new: bool = False) -> scanner.ScanResult:
@@ -152,7 +218,8 @@ def scan_due(now: datetime, scan_time: str, last_scan: str) -> bool:
 
 
 BUSY = threading.Lock()  # trwa wieczorny skan - nie restartuj wtedy bota do aktualizacji
-UPDATE_CHECK_MIN = 10  # nowa wersja dociera najpóźniej po ok. 10 minutach
+UPDATE_CHECK_MIN = 10
+LEARN_EVERY_MIN = 60  # nowa wersja dociera najpóźniej po ok. 10 minutach
 
 
 def restart_for_update(sha: str) -> bool:
@@ -254,6 +321,9 @@ def cmd_serve() -> None:
     threading.Thread(target=cmd_news, args=(False,), name="newsy", daemon=True).start()
     threading.Thread(target=scan_scheduler, name="skan", daemon=True).start()
     threading.Thread(target=update_watcher, name="aktualizacje", daemon=True).start()
+    threading.Thread(target=learning_loop, name="nauka", daemon=True).start()
+    threading.Thread(target=ml_loop, name="ml", daemon=True).start()
+    telegram_bot.ML_TRAIN = lambda: ml_train(notify=False)  # komenda /trenuj
     telegram_bot.RESTART_FOR_UPDATE = restart_for_update  # komenda /aktualizuj
     dashboard.start(settings, _analyst())
     ok, msg = ensure_desktop_shortcut()
@@ -317,7 +387,8 @@ def cmd_compare(period: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["scan", "run", "news", "bot", "wyniki", "serve", "backtest", "ikona", "porownanie"])
+    p.add_argument("command", choices=["scan", "run", "news", "bot", "wyniki", "serve", "backtest", "ikona", "porownanie",
+                                       "sito", "reset", "trenuj", "model"])
     p.add_argument("--once", action="store_true", help="news/bot: tylko jeden cykl")
     p.add_argument("--tickers", help="lista tickerów po przecinku (backtest)")
     p.add_argument("--period", default="5y", help="okres backtestu, np. 3y, 5y, 10y")
@@ -349,6 +420,15 @@ def main(argv: list[str] | None = None) -> int:
         cmd_icon()
     elif args.command == "porownanie":
         cmd_compare(args.period)
+    elif args.command == "trenuj":
+        print(ml_train(notify=False))
+    elif args.command == "model":
+        print(ml.describe(settings))
+    elif args.command == "sito":
+        print(learning.describe(settings))
+    elif args.command == "reset":
+        if input("Zresetować pozycje bota i naukę sita? Stare pliki zostaną zarchiwizowane. Wpisz tak: ").strip().lower() == "tak":
+            print(telegram_bot.reset_text(learning.reset_all(settings)))
     else:
         cmd_backtest(args.tickers.split(",") if args.tickers else None, args.period)
     return 0

@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 import requests
 
-from . import chat as chat_mod
+from . import learning, ml, chat as chat_mod
 from . import data, journal, news, notifier, risk, scanner, sentiment, verify
 from .config import Settings
 from .indicators import regime_label
@@ -70,6 +70,10 @@ Skróty (działają też bez Claude):
 /wyniki - dziennik: ile zarobiły wysłane sygnały
 /porownanie 5y - test: czy filtr trendu i Ichimoku poprawiają wyniki
 /nowa - zacznij rozmowę od nowa
+/model - model uczenia maszynowego: jak sprawdza się na teście
+/trenuj - wytrenuj model ML od nowa (kilka minut)
+/sito - czego nauczyło się sito (progi, wyniki odrzuconych sygnałów)
+/reset - wyzeruj pozycje bota i zacznij od nowa (stary dziennik zostaje w archiwum)
 /aktualizuj - pobierz nową wersję bota od razu
 /pomoc - ta lista
 
@@ -241,6 +245,7 @@ def scan_market(market: str, cfg: Settings, analyst) -> str:
 # ------------------------------------------------------------------ obsługa wiadomości
 # ustawiane przez main.py w trybie serve: funkcja(sha) -> restart z aktualizacją (False = trwa skan)
 RESTART_FOR_UPDATE = None
+ML_TRAIN = None  # ustawiane przez main.py: trening modelu ML -> opis wyniku
 
 
 def update_now(reply) -> None:
@@ -261,6 +266,11 @@ def update_now(reply) -> None:
         reply("⏳ Trwa wieczorny skan - zaktualizuję się zaraz po nim.")
 
 
+def reset_text(archived: list[str]) -> str:
+    return ("🧹 Zrobione: pozycje bota wyzerowane, sito zaczyna naukę od nowa (startuje z ustawień z .env).\n"
+            + (("Archiwum: " + ", ".join(archived)) if archived else "Nie było czego archiwizować."))
+
+
 def handle(text: str, cfg: Settings, analyst, reply, chat=None) -> None:
     """Rozpoznaje komendę i wysyła odpowiedź funkcją reply(text).
     Zwykłe wiadomości (bez "/") idą do rozmowy z Claude (chat.ChatAgent), jeśli jest dostępny."""
@@ -273,6 +283,26 @@ def handle(text: str, cfg: Settings, analyst, reply, chat=None) -> None:
         return
     if cmd in ("/aktualizuj", "/update") or text.lower().strip(" !.") in ("aktualizuj", "zaktualizuj się", "zaktualizuj sie"):
         update_now(reply)
+        return
+    if cmd == "/model":
+        reply(ml.describe(cfg))
+        return
+    if cmd == "/trenuj":
+        if ML_TRAIN is None:
+            reply("Trening działa, gdy bot jest uruchomiony na komputerze (ikona claudeTrade).")
+            return
+        reply("⏳ Trenuję model na historii z kilku lat i transakcjach bota - to potrwa kilka minut.")
+        reply(ML_TRAIN())
+        return
+    if cmd == "/sito":
+        reply(learning.describe(cfg))
+        return
+    if cmd == "/reset":
+        if arg.strip().lower() not in ("tak", "yes"):
+            reply("⚠️ To wyzeruje wszystkie pozycje bota i naukę sita (stare pliki trafią do archiwum w folderze output).\n"
+                  "Na pewno? Napisz: /reset tak")
+            return
+        reply(reset_text(learning.reset_all(cfg)))
         return
     if cmd == "/nowa":
         if chat is not None:

@@ -1,0 +1,246 @@
+"""Uczące się sito: bot sam przesuwa progi strażnika ryzyka na podstawie wyników.
+
+Jak to działa:
+  - Każdy sygnał, który sito ODRZUCIŁO, trafia do "dziennika cieni" (output/sito_dziennik.csv) z kodem powodu.
+    Jest rozliczany tak samo jak prawdziwe pozycje (SL / TP / czas), więc wiadomo, co by było, gdyby bot wszedł.
+  - Po każdym rozliczeniu bot porównuje:
+      * cienie danego filtra (np. odrzucone za słaby ADX) z sygnałami, które przeszły sito,
+        -> jeśli odrzucane wyraźnie zarabiałyby, filtr się LUZUJE o jeden krok,
+      * najsłabsze sygnały, które przeszły (tuż nad progiem) -> jeśli wyraźnie tracą, filtr się ZAOSTRZA,
+      * grupy rynek + kierunek (np. SHORT na GPW) -> seria strat blokuje grupę, poprawa w cieniach ją odblokowuje.
+  - Bezpieczniki przed "uczeniem się szumu": minimum transakcji, jeden krok naraz, granice każdego progu,
+    a po zmianie progu liczą się tylko transakcje zawarte PO zmianie (stare dane dotyczyły innych ustawień).
+Stan sita: output/sito.json. Wyłączenie: LEARNING=false w .env.
+"""
+from __future__ import annotations
+
+import dataclasses
+import json
+import logging
+import shutil
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+
+from .config import Settings
+
+log = logging.getLogger(__name__)
+
+# próg: (klucz w Settings, krok, minimum, maksimum, czy "luźniej" = mniejsza wartość)
+KNOBS = {
+    "score": ("signal_threshold", 5, 55, 80, True),
+    "adx": ("min_adx", 2, 14, 30, True),
+    "stop": ("max_stop_pct", 1, 5, 12, False),
+}
+NAMES = {"score": "próg oceny", "adx": "minimalny ADX", "stop": "maks. odległość stopa (%)",
+         "market": "filtr kierunku rynku"}
+CODE_NAMES = {"score": "za niska ocena", "adx": "słaby trend", "stop": "za duża zmienność",
+              "market": "pod prąd indeksu", "news": "newsy przeciw", "limit": "limity portfela",
+              "sito": "grupa zablokowana przez sito", "ml": "za mała szansa wg modelu ML"}
+
+MIN_SHADOWS = 20  # tyle rozliczonych cieni danego filtra, zanim go poluzujemy
+MIN_EDGE = 15  # tyle słabych transakcji tuż nad progiem, zanim go zaostrzymy
+WINDOW = 40  # ostatnie N transakcji (sito ma się dostosowywać do bieżącego rynku)
+GAIN = 0.15  # wymagana przewaga w R (średnio na transakcję)
+BUCKET_MIN = 20
+
+
+def state_path(cfg: Settings) -> Path:
+    return Path(cfg.output_dir) / "sito.json"
+
+
+def shadow_path(cfg: Settings) -> Path:
+    return Path(cfg.output_dir) / "sito_dziennik.csv"
+
+
+def load_state(cfg: Settings) -> dict:
+    p = state_path(cfg)
+    if p.exists():
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            log.warning("Sito: uszkodzony %s - zaczynam od ustawień z .env", p)
+    return {}
+
+
+def save_state(cfg: Settings, state: dict) -> None:
+    p = state_path(cfg)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def effective(cfg: Settings, state: dict | None = None) -> Settings:
+    """Ustawienia z progami nauczonymi przez sito (gdy LEARNING=true)."""
+    if not cfg.learning:
+        return cfg
+    st = load_state(cfg) if state is None else state
+    vals = {k: v for k, v in st.get("values", {}).items() if k in {f.name for f in dataclasses.fields(Settings)}}
+    return dataclasses.replace(cfg, **vals) if vals else cfg
+
+
+def blocked(cfg: Settings, state: dict | None = None) -> set[tuple[str, str]]:
+    if not cfg.learning:
+        return set()
+    st = load_state(cfg) if state is None else state
+    return {tuple(b) for b in st.get("blocked", [])}
+
+
+# ------------------------------------------------------------------ nauka
+def _closed(entries) -> list:
+    return sorted((e for e in entries if not e.is_open and e.r_multiple is not None), key=lambda e: e.exit_date or "")
+
+
+def _mean(rs: list[float]) -> float:
+    return float(np.mean(rs)) if rs else 0.0
+
+
+def learn(cfg: Settings, positions, shadows, today: str | None = None) -> tuple[dict, list[str]]:
+    """Jedna runda nauki. positions / shadows = wpisy dziennika pozycji i dziennika cieni.
+    Zwraca (nowy stan, lista opisów zmian dla użytkownika). Stan jest zapisywany przez wywołującego."""
+    today = today or datetime.now().strftime("%Y-%m-%d")
+    state = load_state(cfg)
+    eff = effective(cfg, state)
+    values = dict(state.get("values", {}))
+    since = dict(state.get("since", {}))  # od kiedy liczą się dane dla danego progu (data ostatniej zmiany)
+    blocked_set = {tuple(b) for b in state.get("blocked", [])}
+    history = list(state.get("history", []))
+    changes: list[str] = []
+
+    pos = _closed(positions)
+    sh = _closed(shadows)
+    # sygnały, które przeszły sito jakości: prawdziwe pozycje + odrzucone tylko przez limity portfela
+    passed = pos + [e for e in sh if e.code == "limit"]
+    passed.sort(key=lambda e: e.exit_date or "")
+
+    def after(items, key):
+        start = since.get(key, "")
+        return [e for e in items if (e.signal_date or "") >= start]
+
+    def change(key: str, new, why: str):
+        nonlocal changes
+        attr = KNOBS[key][0] if key in KNOBS else "market_filter"
+        old = getattr(eff, attr)
+        values[attr] = new
+        since[key] = today
+        txt = f"{NAMES[key]}: {old:g} → {new:g} ({why})" if key in KNOBS else \
+            f"{NAMES[key]}: {'włączony' if new else 'wyłączony'} ({why})"
+        changes.append(txt)
+        history.append({"data": today, "zmiana": txt})
+
+    base = _mean([e.r_multiple for e in after(passed, "base")[-WINDOW:]]) if len(passed) >= 10 else 0.0
+
+    # 1) progi liczbowe: luzowanie (cienie zarabiają) albo zaostrzanie (najsłabsze przepuszczone tracą)
+    for key, (attr, step, lo, hi, lower_is_looser) in KNOBS.items():
+        cur = getattr(eff, attr)
+        looser = cur - step if lower_is_looser else cur + step
+        tighter = cur + step if lower_is_looser else cur - step
+        sh_r = [e.r_multiple for e in after([e for e in sh if e.code == key], key)][-WINDOW:]
+        if len(sh_r) >= MIN_SHADOWS and _mean(sh_r) > GAIN and _mean(sh_r) - base > GAIN and lo <= looser <= hi:
+            change(key, looser, f"odrzucane średnio {_mean(sh_r):+.2f} R vs przepuszczane {base:+.2f} R, "
+                                f"{len(sh_r)} transakcji")
+            continue
+        if key == "score":
+            edge = [e for e in after(passed, key) if abs(e.score) < cur + 10]
+        elif key == "adx":
+            edge = [e for e in after(passed, key) if e.adx is not None and e.adx < cur + 5]
+        else:
+            edge = [e for e in after(passed, key) if e.stop_pct > cur - 2]
+        edge_r = [e.r_multiple for e in edge][-WINDOW:]
+        if len(edge_r) >= MIN_EDGE and _mean(edge_r) < -GAIN and lo <= tighter <= hi:
+            change(key, tighter, f"sygnały tuż przy progu średnio {_mean(edge_r):+.2f} R, {len(edge_r)} transakcji")
+
+    # 2) filtr kierunku rynku (włącz / wyłącz)
+    if eff.market_filter:
+        m_r = [e.r_multiple for e in after([e for e in sh if e.code == "market"], "market")][-WINDOW:]
+        if len(m_r) >= MIN_SHADOWS + 10 and _mean(m_r) > GAIN and _mean(m_r) - base > GAIN:
+            change("market", False, f"sygnały pod prąd indeksu średnio {_mean(m_r):+.2f} R, {len(m_r)} transakcji")
+    else:
+        against = [e.r_multiple for e in after(passed, "market") if not e.market_ok][-WINDOW:]
+        if len(against) >= MIN_EDGE and _mean(against) < -GAIN:
+            change("market", True, f"pozycje pod prąd indeksu średnio {_mean(against):+.2f} R, {len(against)} transakcji")
+
+    # 3) grupy rynek + kierunek: blokada po serii strat, odblokowanie, gdy cienie znów zarabiają
+    groups = {(e.market, e.direction) for e in passed + sh}
+    for g in sorted(groups):
+        if g in blocked_set:
+            g_r = [e.r_multiple for e in sh if e.code == "sito" and (e.market, e.direction) == g][-BUCKET_MIN:]
+            if len(g_r) >= BUCKET_MIN and _mean(g_r) > 0.1:
+                blocked_set.discard(g)
+                txt = f"odblokowane {g[1]} na rynku {g[0]} (w cieniu średnio {_mean(g_r):+.2f} R)"
+                changes.append(txt)
+                history.append({"data": today, "zmiana": txt})
+        else:
+            g_r = [e.r_multiple for e in passed if (e.market, e.direction) == g][-25:]
+            if len(g_r) >= BUCKET_MIN and _mean(g_r) < -0.2:
+                blocked_set.add(g)
+                txt = f"zablokowane {g[1]} na rynku {g[0]} (ostatnie {len(g_r)} transakcji średnio {_mean(g_r):+.2f} R)"
+                changes.append(txt)
+                history.append({"data": today, "zmiana": txt})
+
+    new_state = {"values": values, "since": since, "blocked": sorted([list(b) for b in blocked_set]),
+                 "history": history[-50:], "updated": today,
+                 "stats": rule_stats(pos, sh)}
+    return new_state, changes
+
+
+def rule_stats(pos, sh) -> dict:
+    """Ile zarobiłyby sygnały odrzucone przez każdy filtr (do raportu /sito)."""
+    out = {"przepuszczone": {"n": len(pos), "sredni_R": round(_mean([e.r_multiple for e in pos][-WINDOW:]), 2)}}
+    for code in CODE_NAMES:
+        rs = [e.r_multiple for e in sh if e.code == code][-WINDOW:]
+        if rs:
+            out[code] = {"n": len(rs), "sredni_R": round(_mean(rs), 2)}
+    return out
+
+
+# ------------------------------------------------------------------ opis i reset
+def summary_line(cfg: Settings) -> str:
+    if not cfg.learning:
+        return "Sito: nauka wyłączona (LEARNING=false)"
+    st = load_state(cfg)
+    e = effective(cfg, st)
+    txt = (f"Sito: ocena ≥ {e.signal_threshold:g} · ADX ≥ {e.min_adx:g} · stop ≤ {e.max_stop_pct:g}% · "
+           f"filtr rynku {'wł.' if e.market_filter else 'wył.'}")
+    if st.get("blocked"):
+        txt += " · zablokowane: " + ", ".join(f"{d} {m}" for m, d in st["blocked"])
+    if st.get("history"):
+        txt += f"\nOstatnia zmiana ({st['history'][-1]['data']}): {st['history'][-1]['zmiana']}"
+    return txt
+
+
+def describe(cfg: Settings) -> str:
+    st = load_state(cfg)
+    lines = ["🧠 Uczące się sito", "", summary_line(cfg), ""]
+    stats = st.get("stats") or {}
+    if stats:
+        lines.append("Co by było, gdyby bot wszedł w odrzucone (średnio na transakcję):")
+        p = stats.get("przepuszczone", {})
+        lines.append(f"• przepuszczone przez sito: {p.get('n', 0)} rozliczonych, {p.get('sredni_R', 0):+.2f} R")
+        for code, name in CODE_NAMES.items():
+            if code in stats:
+                lines.append(f"• {name}: {stats[code]['n']} w cieniu, {stats[code]['sredni_R']:+.2f} R")
+        lines.append("Jeśli odrzucane wypadają gorzej niż przepuszczone, sito działa dobrze.")
+    else:
+        lines.append("Sito dopiero zbiera dane: odrzucone sygnały rozliczają się w cieniu przez kilka-kilkanaście sesji.")
+    if st.get("history"):
+        lines += ["", "Ostatnie zmiany:"] + [f"• {h['data']}: {h['zmiana']}" for h in st["history"][-6:]]
+    lines += ["", f"Sito zmienia próg dopiero po min. {MIN_SHADOWS} rozliczonych transakcjach i zawsze o jeden krok."]
+    return "\n".join(lines)
+
+
+def reset_all(cfg: Settings) -> list[str]:
+    """Archiwizuje dziennik pozycji, dziennik cieni i stan sita - bot zaczyna od zera.
+    Nic nie jest kasowane: stare pliki dostają dopisek _archiwum_<data>."""
+    from .journal import Journal
+
+    stamp = datetime.now().strftime("%Y%m%d_%H%M")
+    done = []
+    for p in (Path(cfg.journal_path), shadow_path(cfg), state_path(cfg)):
+        if p.exists():
+            arch = p.with_name(f"{p.stem}_archiwum_{stamp}{p.suffix}")
+            shutil.move(str(p), arch)
+            done.append(arch.name)
+    # pusty dziennik (a nie brak pliku) - inaczej bot pobrałby stary dziennik z GitHuba (JOURNAL_URL)
+    Journal(cfg.journal_path, cfg.journal_max_hold).save()
+    return done

@@ -175,6 +175,34 @@ W raporcie i w panelu widać stan portfela oraz listę **odpuszczonych** sygnał
 
 `/porownanie 5y` porównuje też obecne zasady z poprzednimi, luźniejszymi (próg 55, bez filtrów). Limity portfela nie są częścią backtestu, bo backtest liczy każdą spółkę osobno.
 
+### Uczące się sito
+
+Sito nie jest stałe, tylko uczy się na wynikach (`LEARNING=true`, `assistant/learning.py`):
+
+- **Każdy odrzucony sygnał** trafia do „dziennika cieni” (`output/sito_dziennik.csv`) z powodem odrzucenia: za niska ocena, słaby trend, za duża zmienność, pod prąd indeksu, newsy przeciw albo limity portfela. Cień jest rozliczany jak prawdziwa pozycja, więc wiadomo, co by było, gdyby bot wszedł.
+- Bot uczy się **w trakcie sesji**: w dni robocze co godzinę (9-22) rozlicza pozycje i cienie na bieżących cenach, a dodatkowo przy wieczornym skanie.
+- **Luzowanie:** jeśli sygnały odrzucone przez jakiś filtr wyraźnie zarabiałyby (średnio ponad +0,15 R i lepiej niż przepuszczone, co najmniej 20 transakcji), filtr luzuje się o jeden krok.
+- **Zaostrzanie:** jeśli najsłabsze przepuszczone sygnały, tuż nad progiem, wyraźnie tracą (poniżej -0,15 R, co najmniej 15 transakcji), filtr się zaostrza.
+- **Blokada grup:** seria strat w grupie rynek + kierunek (np. SHORT na GPW) blokuje tę grupę. Odblokowuje ją poprawa wyników w cieniu.
+- **Bezpieczniki:** jeden krok naraz, granice (ocena 55-80, ADX 14-30, stop 5-12%), a po każdej zmianie liczą się tylko transakcje zawarte po niej.
+
+Każdą zmianę bot zgłasza w Telegramie („🧠 Sito nauczyło się…”). `/sito` pokazuje aktualne progi, wyniki odrzuconych sygnałów i historię zmian.
+
+**Reset:** `/reset tak` w Telegramie (albo `python main.py reset`) zeruje pozycje bota i naukę sita. Stare pliki nie są kasowane, tylko trafiają do `output/` z dopiskiem `_archiwum_<data>`.
+
+### Uczenie maszynowe (model szansy zysku)
+
+Oprócz sita bot ma model uczenia maszynowego (`ML=true`, `assistant/ml.py`), który dla każdego sygnału przewiduje **szansę zysku**.
+
+- **Dane:** każdy przykład to sygnał z 17 cechami z dnia sygnału (trend, momentum, wybicie, wolumen, siła względna, ADX, RSI, zmienność, odległość od średnich, reżim trendu, zgodność z indeksem…) i z wynikiem rozliczonym jak w dzienniku. Źródła: kilka lat historii (`ML_PERIOD`, zwykle kilka tysięcy transakcji), wszystkie prawdziwe sygnały bota i wszystkie cienie sita. Transakcje bota mają 3× większą wagę, bo opisują bieżący rynek.
+- **Bez zaglądania w przyszłość:** cechy liczone są tylko z danych do dnia sygnału, co sprawdzają testy.
+- **Walidacja chronologiczna:** 60% najstarszych danych do nauki, 15% do wyboru progu, 25% najnowszych do testu, z 30-dniową przerwą między częściami.
+- **Model musi zasłużyć na włączenie:** działa tylko wtedy, gdy na danych testowych, których nigdy nie widział, wybrane przez niego sygnały zarabiają wyraźnie więcej niż obecna strategia (co najmniej +0,05 R na transakcję i AUC > 0,52). Inaczej bot działa bez niego i pisze to wprost.
+- **Ciągła nauka:** model trenuje się od razu przy pierwszym uruchomieniu, potem co tydzień (w nocy albo w weekend) na powiększonym zbiorze.
+- **Przejrzystość:** to regresja logistyczna z regularyzacją. Przy każdym sygnale widać szansę zysku i cechy, które ją podniosły albo obniżyły, np. „model ML: szansa zysku 52% (pomaga: wybicie, siła względna; szkodzi: zmienność)”.
+
+`/model` pokazuje wyniki testu, `/trenuj` trenuje model od nowa (kilka minut). Z wiersza poleceń: `python main.py model` i `python main.py trenuj`.
+
 ## Trend i Ichimoku
 
 Bot codziennie sprawdza, czy spółka jest w trendzie. Trend wymaga spełnienia wszystkich warunków: ADX ≥ 25,

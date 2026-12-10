@@ -38,17 +38,25 @@ def market_allows(market: pd.DataFrame | None, direction: str, when=None) -> boo
     return bool(row["long_ok"] if direction == "LONG" else row["short_ok"])
 
 
-def quality_reject(adx: float, atr: float, price: float, direction: str, cfg: Settings,
-                   market_ok: bool = True) -> str | None:
-    """Powód odrzucenia sygnału albo None, gdy sygnał jest wystarczająco dobry."""
+def quality_check(adx: float, atr: float, price: float, direction: str, cfg: Settings,
+                  market_ok: bool = True) -> tuple[str, str] | None:
+    """(kod, powód) odrzucenia albo None, gdy sygnał jest wystarczająco dobry.
+    Kody: adx / stop / market - po nich sito (learning.py) uczy się, czy odrzucanie się opłaca."""
     if cfg.min_adx and not (adx >= cfg.min_adx):
-        return f"słaby trend (ADX {adx:.0f} < {cfg.min_adx})"
+        return "adx", f"słaby trend (ADX {adx:.0f} < {cfg.min_adx:g})"
     stop_pct = atr * cfg.atr_stop_mult / price * 100 if price else np.inf
     if stop_pct > cfg.max_stop_pct:
-        return f"za duża zmienność (stop {stop_pct:.1f}% > {cfg.max_stop_pct:g}%)"
+        return "stop", f"za duża zmienność (stop {stop_pct:.1f}% > {cfg.max_stop_pct:g}%)"
     if cfg.market_filter and not market_ok:
-        return "indeks w bessie - bez LONG" if direction == "LONG" else "indeks w silnej hossie - bez SHORT"
+        return "market", "indeks w bessie - bez LONG" if direction == "LONG" else "indeks w silnej hossie - bez SHORT"
     return None
+
+
+def quality_reject(adx: float, atr: float, price: float, direction: str, cfg: Settings,
+                   market_ok: bool = True) -> str | None:
+    """Sam powód odrzucenia (tekst) albo None."""
+    r = quality_check(adx, atr, price, direction, cfg, market_ok)
+    return r[1] if r else None
 
 
 # ------------------------------------------------------------------ 2. portfel
