@@ -81,8 +81,10 @@ def directed(raw: pd.Series | dict, direction: str, market_ok: bool) -> np.ndarr
 def build_dataset(frames: dict[str, pd.DataFrame], universe: dict[str, str], benches: dict[str, str],
                   cfg: Settings, max_hold: int = 20, cost_pct: float = 0.2) -> pd.DataFrame:
     """Historyczne sygnały (|ocena| >= MIN_SCORE) z wynikiem. Jedna pozycja na spółkę naraz, jak w realu."""
-    from .backtest import simulate_exit
+    from .backtest import exit_params, simulate_exit
 
+    ep = exit_params(cfg)  # wyniki liczone tym samym sposobem wyjścia, którego używa bot
+    hold = ep["max_hold"] if ep["trail_atr"] else max_hold
     rows = []
     for ticker, m in universe.items():
         df = frames.get(ticker)
@@ -95,6 +97,7 @@ def build_dataset(frames: dict[str, pd.DataFrame], universe: dict[str, str], ben
         o, h, l, c = (d[k].to_numpy(dtype=float) for k in ("Open", "High", "Low", "Close"))
         score, ema200, atr = d["score"].to_numpy(), d["ema200"].to_numpy(), d["atr"].to_numpy()
         turnover = d["turnover20"].to_numpy()
+        reg = d["regime"].to_numpy(dtype=float)
         i, n = 0, len(d)
         while i < n - 1:
             if np.isnan(score[i]) or abs(score[i]) < MIN_SCORE or np.isnan(atr[i]) or atr[i] <= 0 \
@@ -111,7 +114,7 @@ def build_dataset(frames: dict[str, pd.DataFrame], universe: dict[str, str], ben
                 v = mk.iloc[i]["long_ok" if s > 0 else "short_ok"]
                 m_ok = True if pd.isna(v) else bool(v)
             _, _, j, r, _ = simulate_exit(o, h, l, c, i, s, atr[i] * cfg.atr_stop_mult, cfg.reward_risk,
-                                          max_hold, cost_pct)
+                                          hold, cost_pct, atr, reg, ep["trail_atr"], ep["thesis"])
             rows.append([str(d.index[i].date()), ticker, m, direction, abs(score[i]), r,
                          *directed(raw.iloc[i], direction, m_ok)])
             i = j + 1
@@ -325,6 +328,8 @@ def describe(cfg: Settings, model: Model | None = None) -> str:
         ]
     elif mt.get("uwaga"):
         lines.append("Uwaga: " + mt["uwaga"])
+    if mt.get("wyjscie"):
+        lines.append("Sposób wyjścia z pozycji: " + mt["wyjscie"])
     if m.use:
         lines.append(f"✅ Model WŁĄCZONY: bot bierze tylko sygnały z szansą zysku ≥ {m.cut * 100:.0f}%.")
     else:
@@ -343,7 +348,10 @@ def retrain(cfg: Settings, live_entries, frames: dict | None = None, universe: d
     from . import data
     from .universe import BENCHMARKS, build_universe
 
+    from . import backtest, learning
+
     hist = None
+    exit_note = ""
     p = dataset_path(cfg)
     if frames is None and p.exists() and datetime.now().timestamp() - p.stat().st_mtime < 30 * 86400:
         hist = pd.read_csv(p)
@@ -354,13 +362,26 @@ def retrain(cfg: Settings, live_entries, frames: dict | None = None, universe: d
             log.info("ML: pobieram %s historii dla %d spółek (kilka minut)...", cfg.ml_period, len(universe))
             frames = data.download(list(universe) + list(benches.values()), cfg.ml_period, "1d",
                                    fallback=cfg.data_fallback)
-        hist = build_dataset(frames, universe, benches, cfg)
+        eff = learning.effective(cfg)
+        if cfg.learning:  # sposób wyjścia też jest uczony: wybór na tej samej historii, zmiana tylko przy stabilnej przewadze
+            chosen, exit_note = backtest.choose_exit(frames, universe, benches, eff)
+            if chosen and any(getattr(eff, k) != v for k, v in chosen.items()):
+                state = learning.load_state(cfg)
+                state.setdefault("values", {}).update(chosen)
+                state.setdefault("history", []).append({"data": datetime.now().strftime("%Y-%m-%d"), "zmiana": exit_note})
+                learning.save_state(cfg, state)
+                eff = learning.effective(cfg)
+            elif chosen:
+                exit_note = "wyjście bez zmian (obecny sposób jest najlepszy)"
+        hist = build_dataset(frames, universe, benches, eff)
         p.parent.mkdir(parents=True, exist_ok=True)
         hist.to_csv(p, index=False)
     live = live_dataset(live_entries)
     all_data = pd.concat([hist, live], ignore_index=True)
     weights = np.concatenate([np.ones(len(hist)), np.full(len(live), LIVE_WEIGHT)])
     log.info("ML: trening na %d przykładach (%d z historii, %d z transakcji bota)", len(all_data), len(hist), len(live))
-    model = train(all_data, cfg, weights)
+    model = train(all_data, learning.effective(cfg), weights)
+    if exit_note:
+        model.metrics["wyjscie"] = exit_note
     save(cfg, model)
     return model

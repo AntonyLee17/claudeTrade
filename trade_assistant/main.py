@@ -52,13 +52,18 @@ def _already_sent(res: scanner.ScanResult) -> list:
 def update_journal(res: scanner.ScanResult | None = None) -> str:
     """Rozlicza dziennik pozycji i dziennik cieni (odrzucone sygnały), dopisuje nowe sygnały ze skanu,
     a potem sito uczy się na wynikach. Zwraca tekst dla użytkownika: rozliczone pozycje i zmiany sita."""
-    j = journal.Journal(settings.journal_path, settings.journal_max_hold)
-    sj = journal.Journal(learning.shadow_path(settings), settings.journal_max_hold)
+    eff = learning.effective(settings)
+    kw = {"exit_mode": eff.exit_mode, "trail_atr": eff.trail_atr, "thesis_exit": eff.thesis_exit,
+          "trail_max_hold": eff.trail_max_hold}
+    j = journal.Journal(settings.journal_path, settings.journal_max_hold, **kw)
+    sj = journal.Journal(learning.shadow_path(settings), settings.journal_max_hold, **kw)
+    before = {e.id: (e.current_stop or e.stop_loss, e.note) for e in j.entries if e.is_open}
     frames = dict(res.frames) if res is not None else {}
     missing = sorted((set(j.open_tickers()) | set(sj.open_tickers())) - set(frames))
-    if missing:
-        frames.update(data.download(missing, "6mo", "1d", fallback=settings.data_fallback))
+    if missing:  # trend (EMA200) do wyjścia przy zepsutej tezie potrzebuje dłuższej historii
+        frames.update(data.download(missing, "2y" if eff.thesis_exit else "6mo", "1d", fallback=settings.data_fallback))
     closed = j.update(frames)
+    actions = position_actions(j, before, eff)
     shadow_closed = sj.update(frames)
     added = []
     if res is not None:
@@ -69,6 +74,8 @@ def update_journal(res: scanner.ScanResult | None = None) -> str:
     log.info("Dziennik: %d rozliczonych, %d nowych, %d w toku; cienie: %d rozliczonych, %d w toku",
              len(closed), len(added), len(j.open_tickers()), len(shadow_closed), len(sj.open_tickers()))
     text = journal.format_closed(closed)
+    if actions:
+        text += ("\n\n" if text else "") + "📌 Do zrobienia w XTB:\n" + "\n".join(actions)
     if settings.learning:
         state, changes = learning.learn(settings, j.entries, sj.entries)
         learning.save_state(settings, state)
@@ -107,6 +114,22 @@ def ml_loop() -> None:
         except Exception:  # noqa: BLE001
             log.exception("ML: trening modelu")
         time.sleep(3600)
+
+
+def position_actions(j: journal.Journal, before: dict, eff) -> list[str]:
+    """Polecenia dla otwartych pozycji: przesuń stop (trailing) albo zamknij, bo teza się zepsuła."""
+    out = []
+    for e in j.entries:
+        if not e.is_open or e.id not in before:
+            continue
+        old_stop, old_note = before[e.id]
+        s = 1 if e.direction == "LONG" else -1
+        if e.note == "TEZA_JUTRO" and old_note != "TEZA_JUTRO":
+            out.append(f"🧭 {e.direction} {e.ticker}: trend odwrócił się przeciw pozycji - zamknij na najbliższym otwarciu")
+        elif eff.exit_mode == "trail" and e.current_stop and old_stop and \
+                s * (e.current_stop - old_stop) > 0.002 * e.current_stop:
+            out.append(f"🔁 {e.direction} {e.ticker}: przesuń Stop Loss na {e.current_stop:g} (było {old_stop:g})")
+    return out
 
 
 def learning_loop() -> None:

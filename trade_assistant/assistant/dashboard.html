@@ -300,13 +300,13 @@ function renderPositions(s) {
   for (const x of s.positions) {
     const r = el("tr", {class: "row"},
       el("td", {class: "tk"}, x.ticker, regIcon(x.regime)), el("td", {}, dir(x.direction)),
-      el("td", {class: "muted"}, x.status === "OCZEKUJE" ? "czeka" : `${x.sessions} ses.`),
+      x.note ? el("td", {style: "color:var(--warn)"}, x.note) : el("td", {class: "muted"}, x.status === "OCZEKUJE" ? "czeka" : `${x.sessions} ses.`),
       el("td", {class: "num"}, ...live(x)),
       el("td", {class: "num " + cls(x.r_now)}, x.r_now === null ? "–" : (x.r_now > 0 ? "+" : "") + fmt(x.r_now) + " R"),
       el("td", {}, bar(x.progress)));
     const cell = el("td", {colspan: "6"},
       el("div", {class: "facts"}, fact("sygnał", x.signal_date), fact("wejście", fmt(x.entry)),
-         fact("SL", fmt(x.stop_loss)), fact("TP", fmt(x.take_profit))));
+         fact("SL teraz", fmt(x.stop_loss)), fact("TP", fmt(x.take_profit))));
     const d = el("tr", {class: "detail", style: "display:none"}, cell);
     expandable(r, d, cell, "p:" + x.ticker, x.ticker, {entry: x.entry, sl: x.stop_loss, tp: x.take_profit});
     t.append(r, d);

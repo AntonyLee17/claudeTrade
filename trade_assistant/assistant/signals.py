@@ -127,6 +127,7 @@ class Signal:
     market_ok: bool = True  # kierunek zgodny z indeksem (riskguard.market_trend)
     features: list[float] = field(default_factory=list)  # cechy dla modelu ML (ml.FEATURES)
     ml_prob: float | None = None  # szansa zysku wg modelu ML
+    exit_plan: str = ""  # jak wychodzić z pozycji (trailing stop / wyjście przy zepsutej tezie)
 
     def to_dict(self) -> dict:
         return asdict(self)

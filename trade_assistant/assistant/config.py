@@ -64,6 +64,11 @@ class Settings:
     risk_per_trade_pct: float = _env("RISK_PER_TRADE_PCT", 1.0)
     atr_stop_mult: float = _env("ATR_STOP_MULT", 1.5)
     reward_risk: float = _env("REWARD_RISK", 2.0)
+    # --- Wyjście z pozycji (lekcje z Market Wizards: tnij straty, pozwól zyskom rosnąć) ---
+    exit_mode: str = _env("EXIT_MODE", "fixed")  # fixed = stały TP (REWARD_RISK); trail = stop podąża za ceną
+    trail_atr: float = _env("TRAIL_ATR", 3.0)  # trailing: stop = najlepsza cena od wejścia - X * ATR
+    trail_max_hold: int = _env("TRAIL_MAX_HOLD", 60)  # trailing: maks. sesji w pozycji
+    thesis_exit: bool = _env("THESIS_EXIT", False)  # wyjdź, gdy trend odwróci się przeciw pozycji (przed SL)
 
     # --- Strażnik ryzyka (assistant/riskguard.py) ---
     min_adx: int = _env("MIN_ADX", 20)  # słabszy trend = brak sygnału (rynek bez kierunku)

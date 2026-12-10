@@ -1,0 +1,107 @@
+"""Wyjście z pozycji: stały TP, trailing stop, wyjście przy zepsutej tezie (backtest i dziennik)."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from assistant import backtest  # noqa: E402
+from assistant.journal import Entry, Journal  # noqa: E402
+from test_assistant import cfg, make_df  # noqa: E402
+
+
+def path(closes, spread=0.5):
+    c = np.asarray(closes, dtype=float)
+    o = np.r_[c[0], c[:-1]]
+    return o, np.maximum(o, c) + spread, np.minimum(o, c) - spread, c
+
+
+def test_fixed_tp_and_sl():
+    o, h, l, c = path([100, 100, 101, 103, 106, 108])
+    price, reason, j, _ = backtest.exit_path(o, h, l, c, 1, 1, 100, 97, 106, 3, 20)
+    assert reason == "TP" and price == 106
+    o, h, l, c = path([100, 100, 98, 96])
+    price, reason, _, _ = backtest.exit_path(o, h, l, c, 1, 1, 100, 97, 106, 3, 20)
+    assert reason == "SL" and price == 97
+
+
+def test_trailing_lets_profit_run_and_locks_it():
+    closes = [100, 100] + list(np.linspace(101, 130, 30)) + [129, 125, 120, 115]
+    o, h, l, c = path(closes)
+    atr = np.full(len(c), 2.0)
+    price, reason, j, stop = backtest.exit_path(o, h, l, c, 1, 1, 100, 97, None, 3, 60, atr=atr, trail_atr=3.0)
+    assert reason == "TRAIL"
+    assert price > 120  # zysk ok. +8R, a nie stałe +2R
+    fixed, _, _, _ = backtest.exit_path(o, h, l, c, 1, 1, 100, 97, 106, 3, 60)
+    assert price > fixed
+
+
+def test_trailing_breakeven_after_1r():
+    closes = [100, 100, 102, 104, 103.5, 101, 99]  # +1R (103) osiągnięte, potem powrót
+    o, h, l, c = path(closes, spread=0.2)
+    atr = np.full(len(c), 3.0)  # 3*ATR = 9 -> sam trailing byłby daleko; działa próg wejścia
+    price, reason, _, stop = backtest.exit_path(o, h, l, c, 1, 1, 100, 97, None, 3, 60, atr=atr, trail_atr=3.0)
+    assert reason == "TRAIL" and stop == 100 and price >= 99
+
+
+def test_short_trailing_mirror():
+    closes = [100, 100] + list(np.linspace(99, 80, 20)) + [82, 86, 90]
+    o, h, l, c = path(closes)
+    atr = np.full(len(c), 1.5)
+    price, reason, _, stop = backtest.exit_path(o, h, l, c, 1, -1, 100, 103, None, 3, 60, atr=atr, trail_atr=3.0)
+    assert reason == "TRAIL" and price < 90
+
+
+def test_thesis_exit_next_open():
+    o, h, l, c = path([100, 100, 101, 100.5, 100.2, 99.8])
+    regime = np.array([1, 1, 1, -1, -1, -1], dtype=float)
+    price, reason, j, _ = backtest.exit_path(o, h, l, c, 1, 1, 100, 97, 106, 3, 20, regime=regime, thesis=True)
+    assert reason == "TEZA" and j == 4 and price == o[4]
+    # odwrócenie na ostatniej świecy: pozycja otwarta, polecenie zamknięcia jutro
+    price, reason, _, _ = backtest.exit_path(o[:4], h[:4], l[:4], c[:4], 1, 1, 100, 97, 106, 3, 20,
+                                             regime=regime[:4], thesis=True)
+    assert price is None and reason == "TEZA_JUTRO"
+
+
+def test_simulate_exit_fixed_unchanged():
+    o, h, l, c = path([100, 100, 101, 103, 106, 108])
+    price, reason, j, r, pct = backtest.simulate_exit(o, h, l, c, 0, 1, 3, 2, 20, 0.0)
+    assert reason == "TP" and np.isclose(r, 2.0)
+
+
+def test_journal_trailing_and_actions(tmp_path):
+    import main
+    from assistant import learning
+
+    idx = pd.bdate_range("2026-01-02", periods=260)
+    closes = np.r_[np.linspace(80, 100, 230), np.linspace(101, 125, 30)]
+    df = pd.DataFrame({"Open": closes, "High": closes + 0.5, "Low": closes - 0.5, "Close": closes,
+                       "Volume": 1e6}, index=idx)
+    sig_date = str(idx[229].date())
+    e = Entry(f"{sig_date}:AAA:LONG", sig_date, "AAA", "us", "LONG", 100, 97, 106, 70)
+    j = Journal(tmp_path / "d.csv", exit_mode="trail", trail_atr=3.0)
+    j.entries.append(e)
+    before = {e.id: (e.stop_loss, "")}
+    closed = j.update({"AAA": df})
+    assert not closed and e.status == "OTWARTA" and e.current_stop > 110
+    eff = cfg(exit_mode="trail")
+    acts = main.position_actions(j, before, eff)
+    assert acts and "przesuń Stop Loss" in acts[0]
+    j.save()
+    assert Journal(tmp_path / "d.csv").entries[0].current_stop == e.current_stop
+    assert learning  # import ok
+
+
+def test_compare_has_exit_variants():
+    frames = {"UP": make_df(0.002, n=500, seed=1), "SPY": make_df(0.0005, n=500, seed=4)}
+    c = cfg(min_avg_turnover=0)
+    res = backtest.compare_variants(frames, {"UP": "us"}, {"us": "SPY"}, c, names=list(backtest.EXIT_VARIANTS))
+    assert set(res) == {"Obecna strategia", *backtest.EXIT_VARIANTS}
+    chosen, note = backtest.choose_exit(frames, {"UP": "us"}, {"us": "SPY"}, c)
+    assert chosen is None or set(chosen) == {"exit_mode", "thesis_exit"}
+    assert note

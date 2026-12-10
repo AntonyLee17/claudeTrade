@@ -145,8 +145,10 @@ class App:
                     ref = e.entry_price or e.signal_price
                     s = 1 if e.direction == "LONG" else -1
                     risk = abs(ref - e.stop_loss) or None
+                    stop_now = e.current_stop or e.stop_loss
                     positions.append({"ticker": e.ticker, "direction": e.direction, "status": e.status,
-                                      "signal_date": e.signal_date, "entry": ref, "stop_loss": e.stop_loss,
+                                      "signal_date": e.signal_date, "entry": ref, "stop_loss": stop_now,
+                                      "note": "zamknij na otwarciu - trend odwrócił się" if e.note == "TEZA_JUTRO" else "",
                                       "take_profit": e.take_profit, "live": price, "sessions": e.sessions,
                                       "change_pct": live.get("change_pct"),
                                       "regime": self.regimes.get(e.ticker),
