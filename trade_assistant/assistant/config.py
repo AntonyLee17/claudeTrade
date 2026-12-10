@@ -105,7 +105,6 @@ class Settings:
     backup: bool = _env("BACKUP", True)
     backup_dir: str = _env("BACKUP_DIR", "")  # puste = OneDrive\claudeTrade_kopie albo Dokumenty\claudeTrade_kopie
     backup_keep: int = _env("BACKUP_KEEP", 30)  # ile ostatnich dziennych kopii trzymać
-    learning_dummy_end: bool = False  # (pole techniczne, nieużywane)  # uczące się sito: progi same się dostosowują (assistant/learning.py)
 
     # --- Newsy / sentyment ---
     use_news: bool = _env("USE_NEWS", True)

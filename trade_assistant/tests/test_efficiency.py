@@ -177,3 +177,59 @@ def test_hold_estimate(tmp_path):
     frames = {"UPCO": make_df(0.003, n=500, seed=5)}
     data = ml.build_dataset(frames, {"UPCO": "us"}, {}, cfg(min_avg_turnover=0))
     assert "sesje" in data.columns and (data["sesje"] >= 1).all() and (data["sesje"] <= 20).all()
+
+
+# ------------------------------------------------------------------ rozliczanie w trakcie sesji
+def _hist_to_today(last_rows):
+    """40 spokojnych sesji historii + podane świece; ostatnia świeca = dzisiaj."""
+    n = 40 + len(last_rows)
+    idx = pd.bdate_range(end=pd.Timestamp.now().normalize(), periods=n)
+    if idx[-1].strftime("%Y-%m-%d") != pd.Timestamp.now().strftime("%Y-%m-%d"):
+        pytest.skip("weekend - dzisiejszej sesji nie ma")
+    rows = [(100, 101, 99, 100)] * 40 + list(last_rows)
+    return pd.DataFrame(rows, columns=["Open", "High", "Low", "Close"], index=idx).assign(Volume=1e6), idx
+
+
+def test_partial_today_bar(tmp_path):
+    rows = [(100, 101, 99, 100), (100, 102, 99.5, 101), (101, 130, 100.5, 128)]  # sygnał, wejście, dziś: skok
+    df, idx = _hist_to_today(rows)
+    sig_date = idx[-3].strftime("%Y-%m-%d")
+    out = {}
+    for partial in (False, True):
+        j = journal.Journal(tmp_path / f"t{partial}.csv", exit_mode="trail", trail_atr=1.0, partial_today=partial)
+        j.add_signals([sig(date=sig_date, sl=95, tp=110)])
+        j.update({"AAA": df})
+        out[partial] = j.entries[0]
+    assert out[False].current_stop > 110  # zamknięta świeca ze skokiem podciąga stop wysoko
+    assert out[True].current_stop < 101  # niedokończona - jeszcze nie (tylko wczorajsza świeca)
+    assert out[True].is_open
+    # trafienie stopu w trakcie dzisiejszej sesji liczy się od razu
+    rows = [(100, 101, 99, 100), (100, 102, 99.5, 101), (101, 101.5, 90, 92)]
+    df, idx = _hist_to_today(rows)
+    j = journal.Journal(tmp_path / "sl.csv", partial_today=True)
+    j.add_signals([sig(date=idx[-3].strftime("%Y-%m-%d"), sl=95, tp=110)])
+    e = j.update({"AAA": df})[0]
+    assert (e.status, e.exit_price) == ("SL", 95)
+
+
+def test_finnhub_symbols():
+    from assistant import live
+    f = live.LiveFeed("k")
+    got = []
+    f.listeners.append(lambda t, p: got.append((t, p)))
+    f.watch(["BRK-B"])
+    f.on_message(json.dumps({"type": "trade", "data": [{"s": "BRK.B", "p": 450.0, "t": 1e15}]}))
+    assert f.get("BRK-B", max_age=1e12)[0] == 450.0 and got == [("BRK-B", 450.0)]
+
+
+def test_dataset_stale(tmp_path):
+    from assistant import ml
+    c = Settings()
+    c.output_dir = str(tmp_path)
+    assert not ml.dataset_stale(c)
+    (tmp_path / "ml_dane.csv").write_text("date\n")
+    assert ml.dataset_stale(c)  # brak podpisu = stara wersja
+    (tmp_path / "ml_dane.json").write_text(json.dumps(ml.dataset_signature(c)))
+    assert not ml.dataset_stale(c)
+    c.cost_us = 0.2
+    assert ml.dataset_stale(c)

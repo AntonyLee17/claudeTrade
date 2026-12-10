@@ -21,6 +21,11 @@ MAX_SYMBOLS = 50  # limit darmowego konta Finnhub
 FX = {"USDPLN=X": "OANDA:USD_PLN", "EURPLN=X": "OANDA:EUR_PLN"}
 
 
+def fh_symbol(ticker: str) -> str:
+    """Ticker Yahoo -> symbol Finnhub: kursy walut przez OANDA, klasy akcji z kropką (BRK-B -> BRK.B)."""
+    return FX.get(ticker) or ticker.replace("-", ".")
+
+
 def is_us(ticker: str) -> bool:
     """Akcje z USA: bez końcówki giełdy (.WA, .DE), bez indeksów (^) i walut (=X)."""
     return bool(ticker) and "." not in ticker and not ticker.startswith("^") and "=" not in ticker
@@ -34,6 +39,7 @@ class LiveFeed:
         self.wanted: set[str] = set()
         self.subscribed: set[str] = set()
         self.listeners: list[Callable[[str, float], None]] = []
+        self.rev: dict[str, str] = {}  # symbol Finnhub -> ticker Yahoo (alarmy używają tickerów z dziennika)
         self.connected = False
         self.error = ""
         self._ws = None
@@ -41,14 +47,16 @@ class LiveFeed:
     # ------------------------------------------------------------ dane
     def get(self, ticker: str, max_age: float = 4 * 3600) -> tuple[float, float] | None:
         with self.lock:
-            hit = self.prices.get(FX.get(ticker, ticker))
+            hit = self.prices.get(fh_symbol(ticker))
         return hit if hit and time.time() - hit[1] <= max_age else None
 
     def watch(self, tickers) -> None:
         """Ustala listę śledzonych spółek (USA + kursy PLN, max 50). Zmiany wysyła od razu, gdy jest połączenie."""
         tickers = list(tickers)
         fx = sorted({FX[t] for t in tickers if t in FX})
-        want = fx + sorted({t for t in tickers if is_us(t)})[:MAX_SYMBOLS - len(fx)]
+        us = sorted({t for t in tickers if is_us(t)})[:MAX_SYMBOLS - len(fx)]
+        want = fx + [fh_symbol(t) for t in us]
+        self.rev.update({fh_symbol(t): t for t in us})
         with self.lock:
             self.wanted = set(want)
         self._sync()
@@ -79,7 +87,7 @@ class LiveFeed:
         for t, (p, _) in last.items():
             for fn in list(self.listeners):
                 try:
-                    fn(t, p)
+                    fn(self.rev.get(t, t), p)
                 except Exception:  # noqa: BLE001
                     log.exception("Ceny na żywo: alarm")
 

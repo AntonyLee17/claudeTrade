@@ -286,11 +286,22 @@ def load(cfg: Settings) -> Model | None:
         return None
 
 
+def dataset_stale(cfg: Settings) -> bool:
+    """Dane z historii policzone starą wersją (np. inne koszty, brak długości pozycji) - trzeba przebudować."""
+    p = dataset_path(cfg)
+    if not p.exists():
+        return False  # jeszcze nie było treningu - tym zajmie się needs_training
+    try:
+        return json.loads(p.with_suffix(".json").read_text(encoding="utf-8")) != dataset_signature(cfg)
+    except (OSError, ValueError):
+        return True
+
+
 def needs_training(cfg: Settings, now: datetime | None = None) -> bool:
     if not cfg.ml:
         return False
     m = load(cfg)
-    if m is None or not m.trained:
+    if m is None or not m.trained or dataset_stale(cfg):
         return True
     now = now or datetime.now()
     return now - datetime.strptime(m.trained, "%Y-%m-%d %H:%M") >= timedelta(days=cfg.ml_retrain_days)

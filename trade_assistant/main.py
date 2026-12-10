@@ -49,12 +49,18 @@ def _already_sent(res: scanner.ScanResult) -> list:
     return fresh
 
 
-def update_journal(res: scanner.ScanResult | None = None) -> str:
+def journal_kwargs(partial_today: bool = False) -> dict:
+    """Zasady wyjścia (także nauczone przez sito) i koszty XTB - takie same przy każdym rozliczaniu dziennika."""
+    eff = learning.effective(settings)
+    return {"exit_mode": eff.exit_mode, "trail_atr": eff.trail_atr, "thesis_exit": eff.thesis_exit,
+            "trail_max_hold": eff.trail_max_hold, "costs": risk.cost_map(settings), "partial_today": partial_today}
+
+
+def update_journal(res: scanner.ScanResult | None = None, partial_today: bool = False) -> str:
     """Rozlicza dziennik pozycji i dziennik cieni (odrzucone sygnały), dopisuje nowe sygnały ze skanu,
     a potem sito uczy się na wynikach. Zwraca tekst dla użytkownika: rozliczone pozycje i zmiany sita."""
     eff = learning.effective(settings)
-    kw = {"exit_mode": eff.exit_mode, "trail_atr": eff.trail_atr, "thesis_exit": eff.thesis_exit,
-          "trail_max_hold": eff.trail_max_hold, "costs": risk.cost_map(settings)}
+    kw = journal_kwargs(partial_today)
     j = journal.Journal(settings.journal_path, settings.journal_max_hold, **kw)
     sj = journal.Journal(learning.shadow_path(settings), settings.journal_max_hold, **kw)
     before = {e.id: (e.current_stop or e.stop_loss, e.note) for e in j.entries if e.is_open}
@@ -103,7 +109,7 @@ def ml_loop() -> None:
     while True:
         try:
             now = datetime.now()
-            missing = ml.load(settings) is None
+            missing = ml.load(settings) is None or ml.dataset_stale(settings)  # brak albo stara wersja danych
             quiet = now.weekday() >= 5 or now.hour < 7
             if ml.needs_training(settings) and (missing or quiet) and BUSY.acquire(timeout=600):
                 try:
@@ -184,7 +190,7 @@ def start_live_prices():
                 try:
                     if Path(settings.journal_path).exists():
                         j = journal.Journal(settings.journal_path, settings.journal_max_hold)
-                        tp_on = settings.exit_mode != "trail"  # przy trailing stopie TP nie obowiązuje
+                        tp_on = learning.effective(settings).exit_mode != "trail"  # przy trailing stopie TP nie obowiązuje
                         alerts.set_positions([{"id": e.id, "ticker": e.ticker, "direction": e.direction,
                                                "sl": e.current_stop or e.stop_loss,
                                                "tp": e.take_profit if tp_on else None}
@@ -244,7 +250,7 @@ def learning_loop() -> None:
         if not BUSY.acquire(timeout=600):
             continue
         try:
-            text = update_journal()
+            text = update_journal(partial_today=True)  # sesja trwa: dzisiejsza świeca jeszcze niezamknięta
             if text:
                 notifier.send_telegram(text, settings.telegram_token, settings.telegram_chat_id)
         except Exception:  # noqa: BLE001
@@ -323,7 +329,7 @@ def cmd_bot(once: bool) -> None:
 
 
 def cmd_results() -> None:
-    j = journal.Journal(settings.journal_path, settings.journal_max_hold)
+    j = journal.Journal(settings.journal_path, settings.journal_max_hold, **journal_kwargs())
     tickers = j.open_tickers()
     if tickers:
         j.update(data.download(tickers, "1y", "1d", fallback=settings.data_fallback))

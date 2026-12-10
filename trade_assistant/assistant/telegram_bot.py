@@ -20,7 +20,6 @@ import re
 import time
 from pathlib import Path
 
-import numpy as np
 import requests
 
 from . import learning, ml, chat as chat_mod

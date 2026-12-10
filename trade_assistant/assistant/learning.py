@@ -119,7 +119,6 @@ def learn(cfg: Settings, positions, shadows, today: str | None = None) -> tuple[
         return [e for e in items if (e.signal_date or "") >= start]
 
     def change(key: str, new, why: str):
-        nonlocal changes
         attr = KNOBS[key][0] if key in KNOBS else "market_filter"
         old = getattr(eff, attr)
         values[attr] = new

@@ -108,8 +108,9 @@ def earnings_dates(cfg: Settings, tickers: list[str], today: date | None = None)
                     if fin is not None:
                         cache["_finnhub"] = {"checked": day, "data": fin}
             for t in need:
-                if fin is not None and (_is_us(t) or t in fin):
-                    cache[t] = {"date": fin.get(t), "checked": day}
+                fs = t.replace("-", ".")  # Finnhub: BRK.B, Yahoo: BRK-B
+                if fin is not None and (_is_us(t) or t in fin or fs in fin):
+                    cache[t] = {"date": fin.get(t) or fin.get(fs), "checked": day}
                     continue
                 got = _yahoo_next_earnings(t, today)
                 if got is not False:
@@ -135,7 +136,8 @@ def earnings_block(cfg: Settings, d: str | None, today: date | None = None) -> s
 # ------------------------------------------------------------------ sektory
 def _finnhub_sector(key: str, ticker: str) -> str | None | bool:
     try:
-        r = requests.get(f"{FINNHUB}/stock/profile2", params={"symbol": ticker, "token": key}, timeout=15)
+        r = requests.get(f"{FINNHUB}/stock/profile2", params={"symbol": ticker.replace("-", "."), "token": key},
+                         timeout=15)
         r.raise_for_status()
         return (r.json() or {}).get("finnhubIndustry") or None
     except Exception:  # noqa: BLE001
