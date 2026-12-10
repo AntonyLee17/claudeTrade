@@ -271,6 +271,7 @@ def train(data: pd.DataFrame, cfg: Settings, weights: np.ndarray | None = None) 
         metrics.update({
             "auc_test": round(auc(y[te], p_te), 3),
             "strategia_R": round(base_r, 3), "strategia_n": int(base_mask.sum()),
+            "strategia_win_%": round(float((r[te][base_mask] > 0).mean() * 100), 1) if base_mask.any() else None,
             "model_R": round(sel_r, 3) if sel.any() else None, "model_n": int(sel.sum()),
             "wszystkie_R": round(float(r[te].mean()), 3),
             "trafnosc_model_%": round(float((r[te][sel] > 0).mean() * 100), 1) if sel.any() else None,
@@ -358,7 +359,8 @@ def describe(cfg: Settings, model: Model | None = None) -> str:
     if "auc_test" in mt:
         lines += [
             "Test na najnowszych danych, których model nie widział:",
-            f"• obecna strategia (z filtrami i kosztami): {mt['strategia_n']} transakcji, średnio {mt['strategia_R']:+.3f} R",
+            f"• obecna strategia (z filtrami i kosztami): {mt['strategia_n']} transakcji, średnio {mt['strategia_R']:+.3f} R"
+            + (f", skuteczność {mt['strategia_win_%']}%" if mt.get("strategia_win_%") is not None else ""),
             f"• sygnały wybrane przez model: {mt['model_n']} transakcji, średnio "
             f"{mt['model_R']:+.3f} R" + (f", trafność {mt['trafnosc_model_%']}%" if mt.get('trafnosc_model_%') else "")
             if mt.get("model_R") is not None else "• model nie wybrał żadnych sygnałów",
@@ -367,7 +369,9 @@ def describe(cfg: Settings, model: Model | None = None) -> str:
     elif mt.get("uwaga"):
         lines.append("Uwaga: " + mt["uwaga"])
     if mt.get("wyjscie"):
-        lines.append("Sposób wyjścia z pozycji: " + mt["wyjscie"])
+        lines.append("Wybór na historii: " + mt["wyjscie"])
+    if mt.get("poziomy"):
+        lines.append("🎯 " + mt["poziomy"] + " (szczegóły: /skutecznosc)")
     if mt.get("sito"):
         lines.append("Sito - " + mt["sito"])
     if m.use:
@@ -382,12 +386,30 @@ def describe(cfg: Settings, model: Model | None = None) -> str:
 
 
 # ------------------------------------------------------------------ pełny cykl treningu
-DATASET_VERSION = 4  # 2: koszty XTB wg rynku, potwierdzenie tygodniowe; 3: długość pozycji (sesje); 4: GPW z mWIG40 i sWIG80
+DATASET_VERSION = 5  # 2: koszty XTB wg rynku, potwierdzenie tygodniowe; 3: długość pozycji (sesje); 4: GPW z mWIG40 i sWIG80;
+# 5: TP/SL dobierane pod cel skuteczności
 
 
 def dataset_signature(cfg: Settings) -> dict:
     from .risk import cost_map
-    return {"wersja": DATASET_VERSION, "koszty": cost_map(cfg), "okres": cfg.ml_period, "rynki": list(cfg.markets)}
+    return {"wersja": DATASET_VERSION, "koszty": cost_map(cfg), "okres": cfg.ml_period, "rynki": list(cfg.markets),
+            "cel_skutecznosci": cfg.target_win_rate}
+
+
+def _learned(cfg: Settings, values: dict, note: str, reset_since: bool = False) -> Settings:
+    """Zapisuje ustawienia wybrane na historii w stanie sita i zwraca nowe efektywne ustawienia."""
+    from . import learning
+
+    state = learning.load_state(cfg)
+    state.setdefault("values", {}).update(values)
+    today = datetime.now().strftime("%Y-%m-%d")
+    state.setdefault("history", []).append({"data": today, "zmiana": note})
+    if reset_since:  # inne TP/SL = inne wyniki w R: nauka sita na żywo liczy się od nowa
+        since = state.setdefault("since", {})
+        for key in [*learning.KNOBS, "market"]:
+            since[key] = today
+    learning.save_state(cfg, state)
+    return learning.effective(cfg)
 
 
 def retrain(cfg: Settings, live_entries, frames: dict | None = None, universe: dict | None = None,
@@ -400,6 +422,7 @@ def retrain(cfg: Settings, live_entries, frames: dict | None = None, universe: d
 
     hist = None
     exit_note = ""
+    level_note = ""
     p = dataset_path(cfg)
     sig_path = p.with_suffix(".json")
     sig = dataset_signature(cfg)
@@ -419,27 +442,36 @@ def retrain(cfg: Settings, live_entries, frames: dict | None = None, universe: d
                                    fallback=cfg.data_fallback)
         eff = learning.effective(cfg)
         if cfg.learning:  # sposób wyjścia też jest uczony: wybór na tej samej historii, zmiana tylko przy stabilnej przewadze
-            chosen, exit_note = backtest.choose_exit(frames, universe, benches, eff)
-            if chosen and any(getattr(eff, k) != v for k, v in chosen.items()):
-                state = learning.load_state(cfg)
-                state.setdefault("values", {}).update(chosen)
-                state.setdefault("history", []).append({"data": datetime.now().strftime("%Y-%m-%d"), "zmiana": exit_note})
-                learning.save_state(cfg, state)
-                eff = learning.effective(cfg)
-            elif chosen:
-                exit_note = "wyjście bez zmian (obecny sposób jest najlepszy)"
+            target = cfg.target_win_rate
+            if target <= 0:  # bez celu skuteczności: wybór sposobu wyjścia wg średniego wyniku
+                chosen, exit_note = backtest.choose_exit(frames, universe, benches, eff)
+                if chosen and any(getattr(eff, k) != v for k, v in chosen.items()):
+                    eff = _learned(cfg, chosen, exit_note)
+                elif chosen:
+                    exit_note = "wyjście bez zmian (obecny sposób jest najlepszy)"
             w_chosen, w_note = backtest.choose_weekly(frames, universe, benches, eff)
             if w_chosen and any(getattr(eff, k) != v for k, v in w_chosen.items()):
-                state = learning.load_state(cfg)
-                state.setdefault("values", {}).update(w_chosen)
-                state.setdefault("history", []).append({"data": datetime.now().strftime("%Y-%m-%d"), "zmiana": w_note})
-                learning.save_state(cfg, state)
-                eff = learning.effective(cfg)
+                eff = _learned(cfg, w_chosen, w_note)
             exit_note = (exit_note + "; " if exit_note else "") + w_note
+            if target > 0:  # TP / SL dobrane pod cel skuteczności (TARGET_WIN_RATE)
+                rows = backtest.level_grid(frames, universe, benches, eff)
+                lv, lv_note = backtest.choose_levels(rows, target)
+                if lv and any(getattr(eff, k) != v for k, v in lv.items()):
+                    eff = _learned(cfg, lv, lv_note, reset_since=True)
+                level_note = lv_note
+                try:
+                    Path(cfg.output_dir).mkdir(parents=True, exist_ok=True)
+                    (Path(cfg.output_dir) / "skutecznosc.txt").write_text(
+                        backtest.format_levels(rows, target, cfg.ml_period) + "\n\nDecyzja: " + lv_note,
+                        encoding="utf-8")
+                except OSError:
+                    pass
         hist = build_dataset(frames, universe, benches, eff)
         p.parent.mkdir(parents=True, exist_ok=True)
         hist.to_csv(p, index=False)
         sig_path.write_text(json.dumps(sig), encoding="utf-8")
+    old = load(cfg)
+    old_levels = (old.metrics or {}).get("poziomy", "") if old else ""
     boot = learning.apply_bootstrap(cfg, hist)  # jednorazowy szybki start sita na historii
     live = live_dataset(live_entries)
     all_data = pd.concat([hist, live], ignore_index=True)
@@ -448,6 +480,10 @@ def retrain(cfg: Settings, live_entries, frames: dict | None = None, universe: d
     model = train(all_data, learning.effective(cfg), weights)
     if exit_note:
         model.metrics["wyjscie"] = exit_note
+    if level_note:
+        model.metrics["poziomy"] = level_note
+    elif old_levels:
+        model.metrics["poziomy"] = old_levels
     if boot:
         model.metrics["sito"] = boot[0]
     save(cfg, model)

@@ -535,7 +535,7 @@ def cmd_compare(period: str) -> None:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("command", choices=["scan", "run", "news", "bot", "wyniki", "serve", "backtest", "ikona", "porownanie",
-                                       "sito", "reset", "trenuj", "model", "kopia", "przywroc", "raport"])
+                                       "sito", "reset", "trenuj", "model", "kopia", "przywroc", "raport", "skutecznosc"])
     p.add_argument("--once", action="store_true", help="news/bot: tylko jeden cykl")
     p.add_argument("--tickers", help="lista tickerów po przecinku (backtest)")
     p.add_argument("--period", default="5y", help="okres backtestu, np. 3y, 5y, 10y")
@@ -582,6 +582,8 @@ def main(argv: list[str] | None = None) -> int:
         print(ml_train(notify=False))
     elif args.command == "model":
         print(ml.describe(settings))
+    elif args.command == "skutecznosc":
+        print(telegram_bot.levels_text(settings))
     elif args.command == "raport":
         from assistant import report
 

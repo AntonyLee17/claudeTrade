@@ -70,6 +70,7 @@ Skróty (działają też bez Claude):
 /porownanie 5y - test na historii: filtr trendu, Ichimoku, trailing stop, wyjście przy zepsutej tezie
 /nowa - zacznij rozmowę od nowa
 /model - model uczenia maszynowego: jak sprawdza się na teście
+/skutecznosc - jaki % transakcji wygrywa przy różnych TP/SL (z ostatniego treningu)
 /trenuj - wytrenuj model ML od nowa (kilka minut)
 /sito - czego nauczyło się sito (progi, wyniki odrzuconych sygnałów)
 /raport - raport tygodnia (sam przychodzi w piątek wieczorem)
@@ -174,7 +175,8 @@ def analyze_ticker(ticker: str, cfg: Settings, analyst, frames: dict | None = No
         lines.append("Co widzę: " + "; ".join(reasons))
 
     if direction:
-        sl, tp = risk.levels(direction, float(last["Close"]), float(last["atr"]), cfg.atr_stop_mult, cfg.reward_risk)
+        eff = learning.effective(cfg)  # TP/SL dobrane na historii (cel skuteczności) - tak jak w skanerze
+        sl, tp = risk.levels(direction, float(last["Close"]), float(last["atr"]), eff.atr_stop_mult, eff.reward_risk)
         rate = float(frames[fx_t]["Close"].iloc[-1]) if fx_t and fx_t in frames else 1.0
         qty, risk_amt = risk.position_size(cfg.account_size, cfg.risk_per_trade_pct, last["Close"] * rate, sl * rate)
         lines.append(f"Plan: wejście ~{last['Close']:.2f} | SL {sl:.2f} | TP {tp:.2f} | {qty} szt. (ryzyko ~{risk_amt:.0f} PLN)")
@@ -272,6 +274,17 @@ def reset_text(archived: list[str]) -> str:
             + (("Archiwum: " + ", ".join(archived)) if archived else "Nie było czego archiwizować."))
 
 
+def levels_text(cfg: Settings) -> str:
+    """Tabela skuteczności przy różnych TP/SL zapisana przy ostatnim pełnym treningu (output/skutecznosc.txt)."""
+    from pathlib import Path
+
+    p = Path(cfg.output_dir) / "skutecznosc.txt"
+    if not p.exists():
+        return ("🎯 Jeszcze nie ma porównania TP/SL. Powstaje przy pełnym treningu na historii "
+                "(po aktualizacji: /trenuj, potem znowu /skutecznosc).")
+    return p.read_text(encoding="utf-8")
+
+
 def handle(text: str, cfg: Settings, analyst, reply, chat=None) -> None:
     """Rozpoznaje komendę i wysyła odpowiedź funkcją reply(text).
     Zwykłe wiadomości (bez "/") idą do rozmowy z Claude (chat.ChatAgent), jeśli jest dostępny."""
@@ -287,6 +300,9 @@ def handle(text: str, cfg: Settings, analyst, reply, chat=None) -> None:
         return
     if cmd == "/model":
         reply(ml.describe(cfg))
+        return
+    if cmd in ("/skutecznosc", "/skuteczność"):
+        reply(levels_text(cfg))
         return
     if cmd == "/trenuj":
         if ML_TRAIN is None:

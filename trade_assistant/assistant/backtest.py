@@ -94,14 +94,16 @@ def simulate_exit(o, h, l, c, i: int, s: int, risk: float, reward_risk: float, m
 
 def backtest_ticker(ticker: str, df: pd.DataFrame, cfg: Settings, bench_ret60: pd.Series | None = None,
                     max_hold: int = 20, cost_pct: float | None = None, use_ichimoku: bool | None = None,
-                    trend_filter: bool | None = None, market: pd.DataFrame | None = None) -> list[Trade]:
-    """market = riskguard.market_trend(indeks) - filtr kierunku rynku (gdy cfg.market_filter)."""
+                    trend_filter: bool | None = None, market: pd.DataFrame | None = None,
+                    scored: pd.DataFrame | None = None) -> list[Trade]:
+    """market = riskguard.market_trend(indeks) - filtr kierunku rynku (gdy cfg.market_filter).
+    scored = gotowy wynik score_frame (przyspiesza sprawdzanie wielu wariantów na tych samych danych)."""
     use_ichimoku = cfg.ichimoku_score if use_ichimoku is None else use_ichimoku
     if cost_pct is None:  # prawdziwy koszt XTB dla rynku tej spółki
         from .risk import cost_pct as _cost
         cost_pct = _cost(cfg, ticker=ticker)
     trend_filter = cfg.trend_filter if trend_filter is None else trend_filter
-    d = score_frame(df, bench_ret60, use_ichimoku)
+    d = scored if scored is not None else score_frame(df, bench_ret60, use_ichimoku)
     reg = d["regime"].to_numpy(dtype=float)
     o, h, l, c = (d[k].to_numpy() for k in ("Open", "High", "Low", "Close"))
     score, ema200, atr = d["score"].to_numpy(), d["ema200"].to_numpy(), d["atr"].to_numpy()
@@ -314,3 +316,111 @@ def choose_exit(frames: dict[str, pd.DataFrame], universe: dict[str, str], bench
         return None, f"wyjście bez zmian (żaden wariant nie był stabilnie lepszy od obecnego {base.get('sredni_R', 0):+.3f} R)"
     gain = res[best]["sredni_R"] - base.get("sredni_R", 0)
     return dict(EXIT_VARIANTS[best]), f"sposób wyjścia: {best} ({gain:+.3f} R na transakcję, przewaga w obu połowach historii)"
+
+
+# ------------------------------------------------------------------ dobór TP / SL pod cel skuteczności
+LEVEL_RR = [0.75, 1.0, 1.25, 1.5, 2.0]  # TP w wielokrotnościach ryzyka
+LEVEL_STOP = [1.5, 2.0, 2.5, 3.0]  # SL w wielokrotnościach ATR
+LEVEL_MIN_TRADES = 30
+LEVEL_GAIN = 0.03  # zmiana na lepszy wariant tylko przy wyraźnej przewadze (R na transakcję)
+
+
+def level_variants(cfg: Settings) -> list[dict]:
+    """Siatka: TP x SL x wyjście przy zepsutej tezie. Zawsze stały TP (trailing z natury wygrywa rzadko).
+    Filtr zmienności (MAX_STOP_PCT) skalowany razem z SL: odcina te same zbyt zmienne spółki co teraz."""
+    out = []
+    scale = lambda sm: cfg.max_stop_pct * sm / cfg.atr_stop_mult  # noqa: E731
+    for rr in LEVEL_RR:
+        for sm in LEVEL_STOP:
+            for th in (False, True):
+                out.append({"reward_risk": rr, "atr_stop_mult": sm, "thesis_exit": th, "exit_mode": "fixed",
+                            "max_stop_pct": round(min(15.0, max(3.0, scale(sm))), 1) if cfg.max_stop_pct <= 15
+                            else cfg.max_stop_pct})
+    return out
+
+
+def level_grid(frames: dict[str, pd.DataFrame], universe: dict[str, str], benches: dict[str, str],
+               cfg: Settings) -> list[dict]:
+    """Każdy wariant TP/SL na tej samej historii. Zwraca [{"ustawienia", "obecny", statystyki z połowami}]."""
+    bench_ret = {m: frames[b]["Close"].pct_change(60) for m, b in benches.items() if b in frames}
+    markets = {m: riskguard.market_trend(frames[b]["Close"]) for m, b in benches.items() if b in frames}
+    tickers = [(t, m) for t, m in universe.items() if t in frames and len(frames[t]) >= 260]
+    scored = {t: score_frame(frames[t], bench_ret.get(m), cfg.ichimoku_score) for t, m in tickers}
+    all_dates = sorted({d for t, _ in tickers for d in frames[t].index})
+    mid = str(all_dates[len(all_dates) // 2].date()) if all_dates else ""
+    current = {"reward_risk": cfg.reward_risk, "atr_stop_mult": cfg.atr_stop_mult, "thesis_exit": cfg.thesis_exit,
+               "exit_mode": cfg.exit_mode, "max_stop_pct": cfg.max_stop_pct}
+    variants = [current] + [v for v in level_variants(cfg) if v != current]
+    rows = []
+    for v in variants:
+        c = dataclasses.replace(cfg, **v)
+        trades: list[Trade] = []
+        for t, m in tickers:
+            trades += backtest_ticker(t, frames[t], c, market=markets.get(m), scored=scored[t])
+        st = summarize(trades)
+        st["1_polowa"] = summarize([x for x in trades if x.entry_date < mid])
+        st["2_polowa"] = summarize([x for x in trades if x.entry_date >= mid])
+        rows.append({"ustawienia": v, "obecny": v is current, **st})
+    return rows
+
+
+def _meets(row: dict, target: float) -> bool:
+    """Cel osiągnięty stabilnie: skuteczność >= cel (w każdej połowie min. cel - 3 pkt) i wynik > 0 w całości
+    i w obu połowach, przy min. LEVEL_MIN_TRADES transakcjach."""
+    if row.get("transakcje", 0) < LEVEL_MIN_TRADES or row["win_rate_%"] < target or row["sredni_R"] <= 0:
+        return False
+    return all(row[h].get("transakcje") and row[h]["win_rate_%"] >= target - 3 and row[h]["sredni_R"] > 0
+               for h in ("1_polowa", "2_polowa"))
+
+
+def level_label(v: dict) -> str:
+    return (f"TP {v['reward_risk']:g}R, SL {v['atr_stop_mult']:g}×ATR"
+            + (", wyjście przy zepsutej tezie" if v.get("thesis_exit") else "")
+            + (" (trailing)" if v.get("exit_mode") == "trail" else ""))
+
+
+def choose_levels(rows: list[dict], target: float) -> tuple[dict | None, str]:
+    """Wybór TP/SL: spośród wariantów, które stabilnie osiągają cel skuteczności i zarabiają, ten z najwyższym
+    średnim wynikiem. Bez zmiany, gdy obecny też spełnia cel i nie jest wyraźnie gorszy, albo gdy nikt nie spełnia."""
+    cur = next((r for r in rows if r["obecny"]), None)
+    ok = [r for r in rows if _meets(r, target)]
+    cur_txt = (f"{cur['win_rate_%']}% wygranych, {cur['sredni_R']:+.3f} R" if cur and cur.get("transakcje")
+               else "brak transakcji")
+    if not ok:
+        pos = [r for r in rows if r.get("transakcje", 0) >= LEVEL_MIN_TRADES and r["sredni_R"] > 0]
+        best = max(pos, key=lambda r: r["win_rate_%"], default=None)
+        extra = (f"; najwyższa skuteczność przy wyniku na plusie: {best['win_rate_%']}% "
+                 f"({level_label(best['ustawienia'])}, {best['sredni_R']:+.3f} R)") if best else \
+            "; żaden wariant nie zarabia na tej historii"
+        return None, f"cel {target:g}% nieosiągalny bez straty - TP/SL bez zmian ({cur_txt}){extra}"
+    best = max(ok, key=lambda r: (r["sredni_R"], r["suma_R"]))
+    if cur in ok and (best is cur or best["sredni_R"] < cur["sredni_R"] + LEVEL_GAIN):
+        return None, f"TP/SL bez zmian - obecne spełnia cel {target:g}% ({cur_txt})"
+    return dict(best["ustawienia"]), (f"TP/SL: {level_label(best['ustawienia'])} - na historii "
+                                      f"{best['win_rate_%']}% wygranych, {best['sredni_R']:+.3f} R na transakcję "
+                                      f"(było: {cur_txt})")
+
+
+def format_levels(rows: list[dict], target: float, period: str = "") -> str:
+    """Tabela wariantów dla /skutecznosc (najlepsze wg średniego wyniku, z zaznaczeniem celu)."""
+    lines = [f"🎯 Skuteczność a ustawienia TP/SL{' · ' + period if period else ''} · cel {target:g}%", ""]
+    good = sorted((r for r in rows if r.get("transakcje", 0) >= LEVEL_MIN_TRADES),
+                  key=lambda r: -r["sredni_R"])
+    cur = next((r for r in rows if r["obecny"]), None)
+    seen, uniq = set(), []
+    for r in good:  # wariant z tezą bez wpływu na wynik = ten sam wiersz, pokazujemy raz
+        key = (r["ustawienia"]["reward_risk"], r["ustawienia"]["atr_stop_mult"], r["transakcje"], r["sredni_R"])
+        if key not in seen or r["obecny"]:
+            seen.add(key)
+            uniq.append(r)
+    show = uniq[:12] + ([cur] if cur and cur not in uniq[:12] and cur.get("transakcje") else [])
+    if not show:
+        lines.append(f"Za mało transakcji na historii (min. {LEVEL_MIN_TRADES} na wariant) - poluzuj filtry albo dodaj rynki.")
+    for r in show:
+        mark = "✅" if _meets(r, target) else ("➖" if r["sredni_R"] > 0 else "❌")
+        lines.append(f"{mark} {level_label(r['ustawienia'])}{' ← obecne' if r['obecny'] else ''}")
+        lines.append(f"     {r['transakcje']} transakcji · {r['win_rate_%']}% wygranych · {r['sredni_R']:+.3f} R "
+                     f"· połowy {r['1_polowa'].get('win_rate_%', '–')}% / {r['2_polowa'].get('win_rate_%', '–')}%")
+    lines += ["", "✅ cel osiągnięty i na plusie · ➖ na plusie, ale poniżej celu · ❌ na minusie",
+              "Wyższa skuteczność = bliższy TP, więc pojedyncza wygrana jest mniejsza. Liczy się średni wynik w R."]
+    return "\n".join(lines)
