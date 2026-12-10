@@ -40,7 +40,6 @@ def _news_adjustment(sent: sentiment.Sentiment, weight: float) -> float:
 
 
 SHADOW_MARGIN = 10  # sygnały do 10 pkt poniżej progu też idą do cienia - żeby sito wiedziało, czy próg nie jest za wysoki
-SHADOWS_PER_CODE = 6  # limit cieni z jednego powodu na skan (dziennik nie puchnie)
 
 
 def evaluate_ticker(df: pd.DataFrame, bench_ret60: pd.Series | None, cfg: Settings,
@@ -244,7 +243,7 @@ def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: 
     kept = []
     for sig, code in shadows:
         per_code[code] = per_code.get(code, 0) + 1
-        if per_code[code] <= SHADOWS_PER_CODE:
+        if per_code[code] <= cfg.shadows_per_code:
             kept.append((sig, code))
     return ScanResult(
         signals=signals,

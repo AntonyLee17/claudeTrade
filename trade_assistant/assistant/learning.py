@@ -194,6 +194,100 @@ def rule_stats(pos, sh) -> dict:
     return out
 
 
+# ------------------------------------------------------------------ szybki start na historii
+BOOT_GRID = {
+    "signal_threshold": [55, 60, 65, 70, 75, 80],
+    "min_adx": [14, 16, 18, 20, 22, 24, 26, 28, 30],
+    "max_stop_pct": [5, 6, 7, 8, 9, 10, 11, 12],
+    "market_filter": [True, False],
+}
+BOOT_MIN_N = 150  # tyle historycznych transakcji musi przejść sito, żeby wynik był wiarygodny
+BOOT_MIN_HALF = 50
+BOOT_GAIN = 0.03  # wymagana poprawa w R na transakcję (w całości; w każdej połowie co najmniej połowa tego)
+
+
+def bootstrap(cfg: Settings, hist) -> tuple[dict, list[str]]:
+    """Startowe ustawienie sita na historii (dane do modelu ML: tysiące transakcji z cechami i wynikiem).
+
+    Dla każdego progu po kolei (dwa przejścia) sprawdza wartości z siatki: zmiana tylko wtedy, gdy średni wynik
+    transakcji, które przeszłyby sito, poprawia się o BOOT_GAIN w całym okresie i w OBU połowach historii,
+    przy min. BOOT_MIN_N transakcjach. Zwraca (nowe wartości, opisy zmian)."""
+    import pandas as pd
+
+    eff = effective(cfg)
+    df = hist.dropna(subset=["r"]).copy()
+    if len(df) < BOOT_MIN_N * 2:
+        return {}, []
+    adx = df["adx"].to_numpy() * 50
+    stop = df["zmienność"].to_numpy() * eff.atr_stop_mult
+    mok = df["zgodny_z_rynkiem"].to_numpy() > 0.5
+    score = df["abs_score"].to_numpy()
+    r = df["r"].to_numpy(dtype=float)
+    dates = pd.to_datetime(df["date"]).to_numpy()
+    first = dates < np.sort(dates)[len(dates) // 2]
+
+    def stats(p: dict):
+        m = (score >= p["signal_threshold"]) & (adx >= p["min_adx"]) & (stop <= p["max_stop_pct"])
+        if p["market_filter"]:
+            m &= mok
+        h1, h2 = m & first, m & ~first
+        if m.sum() < BOOT_MIN_N or h1.sum() < BOOT_MIN_HALF or h2.sum() < BOOT_MIN_HALF:
+            return None
+        return float(r[m].mean()), float(r[h1].mean()), float(r[h2].mean()), int(m.sum())
+
+    cur = {k: getattr(eff, k) for k in BOOT_GRID}
+    start = dict(cur)
+    for _ in range(2):
+        for key, grid in BOOT_GRID.items():
+            base = stats(cur)
+            best_v, best_gain = cur[key], 0.0
+            for v in grid:
+                if v == cur[key]:
+                    continue
+                st = stats({**cur, key: v})
+                if st is None or base is None:
+                    continue
+                gain = st[0] - base[0]
+                if gain >= BOOT_GAIN and st[1] - base[1] >= BOOT_GAIN / 2 and st[2] - base[2] >= BOOT_GAIN / 2 \
+                        and gain > best_gain:
+                    best_v, best_gain = v, gain
+            cur[key] = best_v
+    changes = []
+    b0, b1 = stats(start), stats(cur)
+    names = {"signal_threshold": "próg oceny", "min_adx": "minimalny ADX", "max_stop_pct": "maks. stop (%)",
+             "market_filter": "filtr rynku"}
+    for k in BOOT_GRID:
+        if cur[k] != start[k]:
+            fmt = (lambda v: "wł." if v else "wył.") if k == "market_filter" else (lambda v: f"{v:g}")
+            changes.append(f"{names[k]}: {fmt(start[k])} → {fmt(cur[k])}")
+    if changes and b0 and b1:
+        changes.append(f"(historia: {b0[3]} → {b1[3]} transakcji przez sito, średnio {b0[0]:+.3f} → {b1[0]:+.3f} R)")
+    return {k: v for k, v in cur.items() if v != start[k]}, changes
+
+
+def apply_bootstrap(cfg: Settings, hist, today: str | None = None) -> list[str]:
+    """Jednorazowo (do resetu) ustawia sito na historii. Nowe transakcje korygują je dalej (learn)."""
+    if not cfg.learning:
+        return []
+    state = load_state(cfg)
+    if state.get("bootstrap"):
+        return []
+    today = today or datetime.now().strftime("%Y-%m-%d")
+    values, changes = bootstrap(cfg, hist)
+    state.setdefault("values", {}).update(values)
+    since = state.setdefault("since", {})
+    for key, (attr, *_rest) in KNOBS.items():
+        if attr in values:
+            since[key] = today  # nauka na żywo liczy się od teraz
+    if "market_filter" in values:
+        since["market"] = today
+    state["bootstrap"] = today
+    txt = "start na historii: " + ("; ".join(changes) if changes else "obecne ustawienia sita są najlepsze")
+    state.setdefault("history", []).append({"data": today, "zmiana": txt})
+    save_state(cfg, state)
+    return [txt]
+
+
 # ------------------------------------------------------------------ opis i reset
 def summary_line(cfg: Settings) -> str:
     if not cfg.learning:
