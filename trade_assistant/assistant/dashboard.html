@@ -29,7 +29,7 @@
   .indices { display: flex; gap: 8px 36px; flex-wrap: wrap; padding: 14px 0 26px; border-top: 1px solid var(--line); }
   .idx .n { color: var(--muted); font-size: 12px; }
   .idx .p { font-size: 18px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .idx .p span { font-size: 13px; margin-left: 6px; }
+  .idx .p span[data-c] { font-size: 13px; margin-left: 6px; }
   .up { color: var(--long); } .down { color: var(--short); }
   main { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(320px, 1fr); gap: 56px; padding-bottom: 32px; }
   @media (max-width: 1100px) { main { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
@@ -185,7 +185,7 @@
     </section>
   </div>
 </main>
-<footer>Ceny z Yahoo Finance (opóźnienie ok. 15 min), a z zieloną kropką – na żywo z Finnhub · panel odświeża się co 30 s · to nie jest porada inwestycyjna</footer>
+<footer>Ceny z Yahoo Finance (opóźnienie ok. 15 min), a z zieloną kropką – na żywo z Finnhub (USA, waluty) · panel odświeża się co 30 s · to nie jest porada inwestycyjna</footer>
 </div>
 
 <script>
@@ -234,17 +234,17 @@ function progressJs(d, entry, sl, tp, price) {
 const barCell = (x, entry, sl, tp) => el("td", {"data-b": x.ticker, "data-d": x.direction, "data-e": entry, "data-sl": sl, "data-tp": tp}, bar(x.progress));
 async function tick() {
   if (!lastState || !(lastState.status.live || "").startsWith("na żywo") || document.hidden) return;
-  const ts = [...new Set([...document.querySelectorAll("[data-p]")].map(e => e.dataset.p).filter(t => !/[.^=]/.test(t)))];
+  const ts = [...new Set([...document.querySelectorAll("[data-p]")].map(e => e.dataset.p))];
   if (!ts.length) return;
   let px;
   try { px = await (await fetch("/api/prices?t=" + encodeURIComponent(ts.join(",")), {headers: H})).json(); } catch (e) { return; }
   for (const [t, v] of Object.entries(px)) {
     document.querySelectorAll(`[data-p="${t}"]`).forEach(e => {
-      const old = parseFloat(e.dataset.v || "NaN"); e.textContent = fmt(v.price); e.dataset.v = v.price;
+      const old = parseFloat(e.dataset.v || "NaN"); e.textContent = fmt(v.price, +(e.dataset.dg || 2)); e.dataset.v = v.price;
       if (!isNaN(old) && old !== v.price) { e.classList.remove("flashu", "flashd"); void e.offsetWidth; e.classList.add(v.price > old ? "flashu" : "flashd"); }
       e.previousElementSibling && e.previousElementSibling.classList.add("on");
     });
-    document.querySelectorAll(`[data-c="${t}"]`).forEach(e => { e.textContent = pct(v.change_pct); e.className = "chg " + cls(v.change_pct); });
+    document.querySelectorAll(`[data-c="${t}"]`).forEach(e => { e.textContent = pct(v.change_pct); e.className = (e.dataset.base ?? "chg") + " " + cls(v.change_pct); });
     document.querySelectorAll(`[data-r="${t}"]`).forEach(e => {
       const r = (e.dataset.d === "LONG" ? 1 : -1) * (v.price - +e.dataset.e) / +e.dataset.risk;
       e.textContent = (r > 0 ? "+" : "") + fmt(r) + " R"; e.className = "num " + cls(r);
@@ -274,8 +274,11 @@ function renderHeader(s) {
               st.live ? " · reszta " + (st.prices_updated ? ago(st.prices_updated) : "pobieram…") : ""));
   const ix = $("indices"); ix.replaceChildren();
   for (const i of s.indices) {
+    const dg = i.price < 20 ? 4 : 2;
     ix.append(el("div", {class: "idx"}, el("div", {class: "n"}, i.name),
-      el("div", {class: "p"}, fmt(i.price, i.price < 20 ? 4 : 2), el("span", {class: cls(i.change_pct)}, pct(i.change_pct)))));
+      el("div", {class: "p"}, el("span", {class: "rtdot" + (i.rt ? " on" : ""), title: i.rt ? "na żywo" : "opóźnienie ok. 15 min"}),
+         el("span", {"data-p": i.ticker, "data-dg": dg}, fmt(i.price, dg)),
+         el("span", {class: cls(i.change_pct), "data-c": i.ticker, "data-base": ""}, pct(i.change_pct)))));
   }
 }
 

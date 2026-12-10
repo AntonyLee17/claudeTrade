@@ -278,7 +278,8 @@ Domyślnie ceny w panelu są z Yahoo (opóźnienie ok. 15 min, odświeżane co m
 - gdy cena otwartej pozycji dotknie **Stop Loss** albo **Take Profit**, bot od razu pisze w Telegramie
   (każdy poziom raz; wyłączenie: `LIVE_ALERTS=false`). Oficjalnie dziennik rozlicza pozycje i tak po zamknięciu sesji.
 
-GPW i DAX zostają z opóźnieniem: dane na żywo z tych giełd są płatne. Indeksy też są z Yahoo.
+Na żywo są też **USD/PLN i EUR/PLN** (Finnhub forex) oraz S&P 500 i Nasdaq 100 w górnym pasku (fundusze SPY i QQQ, w godzinach sesji USA).
+GPW, WIG20 i DAX zostają z opóźnieniem ok. 15 min (odświeżane co minutę): dane na żywo z tych giełd są płatne.
 Darmowe konto Finnhub śledzi do 50 spółek naraz - bot wybiera te z sygnałów i otwartych pozycji.
 
 ## Kopia zapasowa pamięci bota
