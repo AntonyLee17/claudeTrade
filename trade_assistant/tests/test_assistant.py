@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -46,6 +47,7 @@ def cfg(**kw) -> Settings:
     s.markets = ["us"]
     s.extra_tickers = []
     s.journal_path = "/nonexistent/dziennik.csv"  # testy nie czytają prawdziwego dziennika
+    s.output_dir = tempfile.mkdtemp(prefix="ct_test_")  # i nie piszą do prawdziwego output/
     s.market_filter = False  # filtr rynku ma osobne testy (test_riskguard.py)
     s.learning = False  # sito ma osobne testy (test_learning.py)
     s.ml = False  # model ML ma osobne testy (test_ml.py)

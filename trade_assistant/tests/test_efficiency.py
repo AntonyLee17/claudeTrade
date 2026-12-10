@@ -1,0 +1,151 @@
+"""Koszty XTB, wyniki kwartalne, sektory, wielkość pozycji, trend tygodniowy, raport tygodnia."""
+from __future__ import annotations
+
+import json
+import sys
+from datetime import date, datetime
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from assistant import backtest, events, indicators, journal, report, risk, riskguard, scanner  # noqa: E402
+from assistant.config import Settings  # noqa: E402
+from test_assistant import cfg, make_df, with_breakout  # noqa: E402
+from test_journal import bars, sig  # noqa: E402
+
+
+# ------------------------------------------------------------------ koszty
+def test_costs_per_market(tmp_path):
+    c = Settings()
+    assert risk.market_key("us_full") == "us" and risk.market_key("", "PKN.WA") == "pl" and risk.market_key("de") == "de"
+    assert risk.cost_pct(c, "pl") < risk.cost_pct(c, "us")
+    res = {}
+    for m, t in (("us", "AAA"), ("pl", "BBB.WA")):
+        j = journal.Journal(tmp_path / f"{m}.csv", costs=risk.cost_map(c))
+        j.add_signals([sig(ticker=t, market=m)])
+        res[m] = j.update({t: bars([(99, 101, 98, 100), (101, 103, 100, 102), (102, 111, 101, 110)])})[0].r_multiple
+    assert res["us"] == pytest.approx((9 - 101 * c.cost_us / 100) / 5, abs=0.01)
+    assert res["pl"] > res["us"]  # przewalutowanie USA kosztuje więcej
+
+
+def test_backtest_uses_market_cost():
+    df = make_df(0.003, n=800, seed=5)
+    c = cfg(min_avg_turnover=0)
+    us = backtest.backtest_ticker("UPCO", df, c)
+    pl = backtest.backtest_ticker("UPCO.WA", df, c)
+    assert us and len(us) == len(pl)
+    assert sum(t.r_multiple for t in pl) > sum(t.r_multiple for t in us)
+
+
+# ------------------------------------------------------------------ trend tygodniowy
+def test_weekly_trend_no_lookahead():
+    df = make_df(0.003, n=500, seed=1)
+    w = indicators.weekly_trend(df["Close"])
+    assert w.iloc[-1] == 1
+    cut = df.index[400]
+    changed = df.copy()
+    changed.loc[changed.index > cut, "Close"] *= 0.5  # przyszłość się zmienia...
+    w2 = indicators.weekly_trend(changed["Close"])
+    assert (w2[w2.index <= cut] == w[w.index <= cut]).all()  # ...przeszłość nie
+    c = cfg(weekly_filter=True)
+    assert riskguard.quality_check(30, 1, 100, "LONG", c, True, 1.0) is None
+    assert riskguard.quality_check(30, 1, 100, "LONG", c, True, 0.0)[0] == "weekly"
+    assert riskguard.quality_check(30, 1, 100, "SHORT", c, True, -1.0) is None
+
+
+def test_choose_weekly_runs():
+    frames = {"UP": make_df(0.003, n=700, seed=5), "DN": make_df(-0.003, n=700, seed=6)}
+    chosen, note = backtest.choose_weekly(frames, {"UP": "us", "DN": "us"}, {}, cfg(min_avg_turnover=0))
+    assert chosen is None or chosen == {"weekly_filter": True}
+    assert "tygodniow" in note.lower()
+
+
+# ------------------------------------------------------------------ wielkość pozycji
+def test_quality_multiplier():
+    c = cfg()
+    assert riskguard.quality_multiplier(c.signal_threshold + 20, c)[0] == 1.25
+    assert riskguard.quality_multiplier(c.signal_threshold + 2, c)[0] == 0.75
+    assert riskguard.quality_multiplier(c.signal_threshold + 8, c)[0] == 1.0
+
+    class M:
+        use, cut = True, 0.5
+    assert riskguard.quality_multiplier(c.signal_threshold + 2, c, 0.51, M())[0] == 0.6
+    assert riskguard.quality_multiplier(c.signal_threshold + 20, c, 0.7, M())[0] == 1.25  # górny limit
+    c.quality_sizing = False
+    assert riskguard.quality_multiplier(c.signal_threshold + 20, c)[0] == 1.0
+
+
+# ------------------------------------------------------------------ sektory
+def test_sector_limit():
+    class S:
+        def __init__(self, t):
+            self.ticker, self.market, self.direction = t, "us", "LONG"
+    c = cfg(max_per_sector=2, max_new_per_day=10, max_per_market=10, max_same_direction=10, max_open_positions=10)
+    book = riskguard.Book(open=[("NVDA", "us", "LONG")])
+    sect = {"NVDA": "Technologia", "AMD": "Technologia", "AVGO": "Technologia", "JPM": "Finanse"}
+    taken, skipped = riskguard.select([S("AMD"), S("AVGO"), S("JPM")], book, c, sect)
+    assert [s.ticker for s in taken] == ["AMD", "JPM"]
+    assert skipped == [("AVGO", "już 2 pozycje z sektora Technologia")]
+
+
+def test_sectors_cache_and_alias(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(events, "_yahoo_sector", lambda t: calls.append(t) or "Technology")
+    c = Settings()
+    c.output_dir, c.finnhub_key = str(tmp_path), ""
+    assert events.sectors(c, ["AMD"]) == {"AMD": "Technologia"}
+    assert events.sectors(c, ["AMD"]) == {"AMD": "Technologia"}
+    assert calls == ["AMD"]  # pobrane raz na zawsze
+
+
+# ------------------------------------------------------------------ wyniki kwartalne
+def test_earnings_block_and_cache(tmp_path, monkeypatch):
+    c = Settings()
+    c.output_dir, c.finnhub_key = str(tmp_path), "klucz"
+    today = date(2026, 12, 10)
+    calls = []
+    monkeypatch.setattr(events, "_finnhub_calendar", lambda k, d: calls.append(d) or {"NVDA": "2026-12-12"})
+    monkeypatch.setattr(events, "_yahoo_next_earnings", lambda t, d: "2027-02-01")
+    got = events.earnings_dates(c, ["NVDA", "AAPL", "PKN.WA"], today)
+    assert got == {"NVDA": "2026-12-12", "AAPL": None, "PKN.WA": "2027-02-01"}
+    events.earnings_dates(c, ["NVDA"], today)
+    assert len(calls) == 1  # raz dziennie
+    assert "wyniki kwartalne za 2 dni" in events.earnings_block(c, "2026-12-12", today)
+    assert events.earnings_block(c, "2026-12-30", today) is None
+    assert events.earnings_block(c, "2026-12-01", today) is None
+    assert events.earnings_block(c, None, today) is None
+
+
+def test_scan_skips_before_earnings(monkeypatch):
+    frames = {"UPCO": with_breakout(make_df(0.004, seed=1), 1), "SPY": make_df(0.0005, seed=4)}
+    monkeypatch.setattr(scanner, "build_universe", lambda m, e: {"UPCO": "us"})
+    tomorrow = (pd.Timestamp.today() + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+    monkeypatch.setattr(events, "earnings_dates", lambda cfg_, tickers, today=None: {t: tomorrow for t in tickers})
+    res = scanner.scan(cfg(min_avg_turnover=0, earnings_filter=True), frames=frames)
+    assert res.signals == []
+    assert any(t == "UPCO" and "wyniki kwartalne" in why for t, why in res.skipped)
+    assert [code for _, code in res.shadows] == ["earnings"]
+    monkeypatch.setattr(events, "earnings_dates", lambda cfg_, tickers, today=None: {t: None for t in tickers})
+    assert [s.ticker for s in scanner.scan(cfg(min_avg_turnover=0, earnings_filter=True), frames=frames).signals] == ["UPCO"]
+
+
+# ------------------------------------------------------------------ raport tygodnia
+def test_weekly_report(tmp_path):
+    c = Settings()
+    c.output_dir, c.journal_path, c.learning, c.ml = str(tmp_path), str(tmp_path / "d.csv"), False, False
+    j = journal.Journal(c.journal_path)
+    j.add_signals([sig(ticker="AAA", date="2026-12-07"), sig(ticker="BBB", date="2026-12-07", sl=99, tp=130)])
+    j.update({"AAA": bars([(99, 101, 98, 100), (101, 103, 100, 102), (102, 111, 101, 110)], "2026-12-07"),
+              "BBB": bars([(99, 101, 98, 100), (101, 103, 100, 102), (102, 104, 98, 99)], "2026-12-07")})
+    j.save()
+    text = report.week_text(c, date(2026, 12, 11))
+    assert "Zamknięte: 2" in text and "najlepsza: LONG AAA" in text and "najgorsza: LONG BBB" in text
+    fri = datetime(2026, 12, 11, 23, 30)
+    assert report.due(fri, "", "22:40") and not report.due(fri, report.week_id(fri), "22:40")
+    assert not report.due(datetime(2026, 12, 11, 20, 0), "", "22:40")
+    assert not report.due(datetime(2026, 12, 9, 23, 30), "", "22:40")
+    assert report.due(datetime(2026, 12, 12, 10, 0), "", "22:40")

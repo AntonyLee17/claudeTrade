@@ -86,6 +86,8 @@ def score_frame(df: pd.DataFrame, bench_ret60: pd.Series | None = None, use_ichi
     d["sc_rel"] = rel_strength.round(1)
     d["sc_ichimoku"] = ichi
     d["score"] = raw.clip(-100, 100).round(1)
+    from .indicators import weekly_trend
+    d["weekly"] = weekly_trend(c)
     # bez pełnej historii EMA200 ocena jest niewiarygodna
     d.loc[d.index[: min(200, len(d))], "score"] = np.nan
     return d
@@ -127,6 +129,7 @@ class Signal:
     market_ok: bool = True  # kierunek zgodny z indeksem (riskguard.market_trend)
     features: list[float] = field(default_factory=list)  # cechy dla modelu ML (ml.FEATURES)
     ml_prob: float | None = None  # szansa zysku wg modelu ML
+    risk_mult: float = 1.0  # wielkość pozycji wg jakości sygnału (× zwykłego ryzyka)
     exit_plan: str = ""  # jak wychodzić z pozycji (trailing stop / wyjście przy zepsutej tezie)
 
     def to_dict(self) -> dict:

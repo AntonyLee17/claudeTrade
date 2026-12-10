@@ -79,9 +79,10 @@ def directed(raw: pd.Series | dict, direction: str, market_ok: bool) -> np.ndarr
 
 # ------------------------------------------------------------------ zbiór danych z historii
 def build_dataset(frames: dict[str, pd.DataFrame], universe: dict[str, str], benches: dict[str, str],
-                  cfg: Settings, max_hold: int = 20, cost_pct: float = 0.2) -> pd.DataFrame:
+                  cfg: Settings, max_hold: int = 20, cost_pct: float | None = None) -> pd.DataFrame:
     """Historyczne sygnały (|ocena| >= MIN_SCORE) z wynikiem. Jedna pozycja na spółkę naraz, jak w realu."""
     from .backtest import exit_params, simulate_exit
+    from .risk import cost_pct as risk_cost
 
     ep = exit_params(cfg)  # wyniki liczone tym samym sposobem wyjścia, którego używa bot
     hold = ep["max_hold"] if ep["trail_atr"] else max_hold
@@ -98,6 +99,7 @@ def build_dataset(frames: dict[str, pd.DataFrame], universe: dict[str, str], ben
         score, ema200, atr = d["score"].to_numpy(), d["ema200"].to_numpy(), d["atr"].to_numpy()
         turnover = d["turnover20"].to_numpy()
         reg = d["regime"].to_numpy(dtype=float)
+        cp = cost_pct if cost_pct is not None else risk_cost(cfg, m, ticker)
         i, n = 0, len(d)
         while i < n - 1:
             if np.isnan(score[i]) or abs(score[i]) < MIN_SCORE or np.isnan(atr[i]) or atr[i] <= 0 \
@@ -114,7 +116,7 @@ def build_dataset(frames: dict[str, pd.DataFrame], universe: dict[str, str], ben
                 v = mk.iloc[i]["long_ok" if s > 0 else "short_ok"]
                 m_ok = True if pd.isna(v) else bool(v)
             _, _, j, r, _ = simulate_exit(o, h, l, c, i, s, atr[i] * cfg.atr_stop_mult, cfg.reward_risk,
-                                          hold, cost_pct, atr, reg, ep["trail_atr"], ep["thesis"])
+                                          hold, cp, atr, reg, ep["trail_atr"], ep["thesis"])
             rows.append([str(d.index[i].date()), ticker, m, direction, abs(score[i]), r,
                          *directed(raw.iloc[i], direction, m_ok)])
             i = j + 1
@@ -344,6 +346,14 @@ def describe(cfg: Settings, model: Model | None = None) -> str:
 
 
 # ------------------------------------------------------------------ pełny cykl treningu
+DATASET_VERSION = 2  # 2: koszty XTB wg rynku, potwierdzenie tygodniowe
+
+
+def dataset_signature(cfg: Settings) -> dict:
+    from .risk import cost_map
+    return {"wersja": DATASET_VERSION, "koszty": cost_map(cfg), "okres": cfg.ml_period, "rynki": list(cfg.markets)}
+
+
 def retrain(cfg: Settings, live_entries, frames: dict | None = None, universe: dict | None = None,
             benches: dict | None = None) -> Model:
     """Trening: historia (odświeżana co 30 dni) + transakcje bota z większą wagą. Zapisuje model."""
@@ -355,7 +365,14 @@ def retrain(cfg: Settings, live_entries, frames: dict | None = None, universe: d
     hist = None
     exit_note = ""
     p = dataset_path(cfg)
-    if frames is None and p.exists() and datetime.now().timestamp() - p.stat().st_mtime < 30 * 86400:
+    sig_path = p.with_suffix(".json")
+    sig = dataset_signature(cfg)
+    try:
+        same = json.loads(sig_path.read_text(encoding="utf-8")) == sig
+    except (OSError, ValueError):
+        same = False
+    # dane z historii trzymane 30 dni; od nowa także, gdy zmieniły się koszty albo sposób liczenia
+    if frames is None and same and p.exists() and datetime.now().timestamp() - p.stat().st_mtime < 30 * 86400:
         hist = pd.read_csv(p)
     if hist is None:
         universe = universe or build_universe(cfg.markets, cfg.extra_tickers)
@@ -375,9 +392,18 @@ def retrain(cfg: Settings, live_entries, frames: dict | None = None, universe: d
                 eff = learning.effective(cfg)
             elif chosen:
                 exit_note = "wyjście bez zmian (obecny sposób jest najlepszy)"
+            w_chosen, w_note = backtest.choose_weekly(frames, universe, benches, eff)
+            if w_chosen and any(getattr(eff, k) != v for k, v in w_chosen.items()):
+                state = learning.load_state(cfg)
+                state.setdefault("values", {}).update(w_chosen)
+                state.setdefault("history", []).append({"data": datetime.now().strftime("%Y-%m-%d"), "zmiana": w_note})
+                learning.save_state(cfg, state)
+                eff = learning.effective(cfg)
+            exit_note = (exit_note + "; " if exit_note else "") + w_note
         hist = build_dataset(frames, universe, benches, eff)
         p.parent.mkdir(parents=True, exist_ok=True)
         hist.to_csv(p, index=False)
+        sig_path.write_text(json.dumps(sig), encoding="utf-8")
     boot = learning.apply_bootstrap(cfg, hist)  # jednorazowy szybki start sita na historii
     live = live_dataset(live_entries)
     all_data = pd.concat([hist, live], ignore_index=True)

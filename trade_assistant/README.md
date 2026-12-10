@@ -269,6 +269,21 @@ Od razu: napisz do bota `/aktualizuj` (albo po prostu „aktualizuj”).
 
 Aktualizacja **nie rusza** Twojego `.env`, dziennika ani folderu `output/`. Wyłączenie: `AUTO_UPDATE=false` w `.env`.
 
+## Skuteczność: koszty, wyniki kwartalne, sektory, wielkość pozycji
+
+- **Prawdziwe koszty XTB.** Wyniki w dzienniku, backteście i nauce modelu liczą koszt zależny od rynku:
+  GPW ok. 0,2%, USA i Niemcy ok. 1,2% (przewalutowanie PLN ok. 0,5% w każdą stronę + spread). Dzięki temu bot nie uczy się
+  na zbyt różowych wynikach (`COST_PL`, `COST_US`, `COST_DE`).
+- **Wyniki kwartalne.** Bot nie otwiera pozycji na 5 dni przed publikacją wyników (`EARNINGS_BLOCK_DAYS`) i ostrzega
+  w Telegramie, gdy otwarta pozycja ma wyniki za 2 dni lub mniej. Daty: Finnhub (USA, z kluczem) albo Yahoo.
+- **Limit sektora.** Najwyżej 2 pozycje z jednej branży (`MAX_PER_SECTOR`), np. nie cztery spółki technologiczne naraz.
+- **Wielkość pozycji wg jakości.** Sygnał mocno nad progiem i z wysoką szansą wg modelu ML dostaje do 1,25× ryzyka,
+  sygnał tuż nad progiem 0,5–0,75× (`QUALITY_SIZING`). Powód widać w uzasadnieniu sygnału.
+- **Potwierdzenie tygodniowe.** Filtr „LONG tylko w trendzie wzrostowym na wykresie tygodniowym” (i odwrotnie dla SHORT).
+  Bot co tydzień sprawdza go na historii i włącza tylko wtedy, gdy stabilnie poprawia wynik w obu połowach okresu.
+- **Raport tygodnia.** W piątek po wieczornym skanie bot wysyła podsumowanie: wynik tygodnia, najlepsza i najgorsza
+  pozycja, co zmieniło sito, stan modelu ML. Na żądanie: `/raport`.
+
 ## Ceny na żywo (USA)
 
 Domyślnie ceny w panelu są z Yahoo (opóźnienie ok. 15 min, odświeżane co minutę). Z darmowym kluczem z

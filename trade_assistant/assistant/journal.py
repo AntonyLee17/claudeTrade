@@ -80,11 +80,13 @@ class Entry:
 
 class Journal:
     def __init__(self, path: str | Path, max_hold: int = 20, cost_pct: float = 0.2, exit_mode: str = "fixed",
-                 trail_atr: float = 3.0, thesis_exit: bool = False, trail_max_hold: int = 60):
+                 trail_atr: float = 3.0, thesis_exit: bool = False, trail_max_hold: int = 60,
+                 costs: dict[str, float] | None = None):
         self.path = Path(path)
         self.max_hold = max_hold
         self.exit_mode, self.trail_atr, self.thesis_exit, self.trail_max_hold = exit_mode, trail_atr, thesis_exit, trail_max_hold
         self.cost_pct = cost_pct
+        self.costs = costs  # koszty wg rynku (us/pl/de) - gdy brak, jeden cost_pct dla wszystkich
         self.entries: list[Entry] = []
         if self.path.exists():
             self._load()
@@ -187,9 +189,13 @@ class Journal:
         s = 1 if e.direction == "LONG" else -1
         e.status, e.exit_date, e.exit_price, e.sessions = status, date, round(float(price), 4), sessions
         move = s * (e.exit_price - e.entry_price)
-        cost = e.entry_price * self.cost_pct / 100
+        cp = self.cost_pct
+        if self.costs:
+            from .risk import market_key
+            cp = self.costs.get(market_key(e.market, e.ticker), cp)
+        cost = e.entry_price * cp / 100
         e.r_multiple = round((move - cost) / e.risk, 2) if e.risk else 0.0
-        e.pct = round(move / e.entry_price * 100 - self.cost_pct, 2)
+        e.pct = round(move / e.entry_price * 100 - cp, 2)
         return True
 
     # ---------------------------------------------------------------- statystyki

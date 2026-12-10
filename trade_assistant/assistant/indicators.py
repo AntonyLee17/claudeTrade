@@ -101,6 +101,21 @@ REGIME_NAME = {2: "mocny trend wzrostowy", 1: "trend wzrostowy", 0: "konsolidacj
                -1: "trend spadkowy", -2: "mocny trend spadkowy"}
 
 
+def weekly_trend(close: pd.Series) -> pd.Series:
+    """Trend z wykresu tygodniowego dla każdej sesji: +1 wzrostowy, -1 spadkowy, 0 brak.
+    Liczony tylko z ZAKOŃCZONYCH tygodni (bez zaglądania w przyszłość): zamknięcie tygodnia nad/pod EMA 30 tyg.
+    i EMA 10 tyg. nad/pod EMA 30 tyg."""
+    if close.empty or not isinstance(close.index, pd.DatetimeIndex):
+        return pd.Series(0, index=close.index, dtype=float)
+    wk = close.resample("W-FRI").last().dropna()
+    e10, e30 = ema(wk, 10), ema(wk, 30)
+    t = pd.Series(np.where((wk > e30) & (e10 > e30), 1, np.where((wk < e30) & (e10 < e30), -1, 0)), index=wk.index)
+    t[: min(30, len(t))] = 0
+    # sesja w danym tygodniu widzi trend z poprzedniego, zamkniętego tygodnia
+    t.index = t.index + pd.Timedelta(days=1)
+    return t.reindex(close.index, method="ffill").fillna(0)
+
+
 def regime_label(r: int | float | None) -> str:
     r = 0 if r is None or r != r else int(r)
     return f"{REGIME_ICON[r]} {REGIME_NAME[r]}".strip()

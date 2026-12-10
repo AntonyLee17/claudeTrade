@@ -93,10 +93,13 @@ def simulate_exit(o, h, l, c, i: int, s: int, risk: float, reward_risk: float, m
 
 
 def backtest_ticker(ticker: str, df: pd.DataFrame, cfg: Settings, bench_ret60: pd.Series | None = None,
-                    max_hold: int = 20, cost_pct: float = 0.2, use_ichimoku: bool | None = None,
+                    max_hold: int = 20, cost_pct: float | None = None, use_ichimoku: bool | None = None,
                     trend_filter: bool | None = None, market: pd.DataFrame | None = None) -> list[Trade]:
     """market = riskguard.market_trend(indeks) - filtr kierunku rynku (gdy cfg.market_filter)."""
     use_ichimoku = cfg.ichimoku_score if use_ichimoku is None else use_ichimoku
+    if cost_pct is None:  # prawdziwy koszt XTB dla rynku tej spółki
+        from .risk import cost_pct as _cost
+        cost_pct = _cost(cfg, ticker=ticker)
     trend_filter = cfg.trend_filter if trend_filter is None else trend_filter
     d = score_frame(df, bench_ret60, use_ichimoku)
     reg = d["regime"].to_numpy(dtype=float)
@@ -104,6 +107,7 @@ def backtest_ticker(ticker: str, df: pd.DataFrame, cfg: Settings, bench_ret60: p
     score, ema200, atr = d["score"].to_numpy(), d["ema200"].to_numpy(), d["atr"].to_numpy()
     turnover = d["turnover20"].to_numpy()
     adx = d["adx"].to_numpy()
+    weekly = d["weekly"].to_numpy(dtype=float)
     mk = None
     if market is not None and cfg.market_filter:
         mk = market.reindex(d.index, method="ffill")
@@ -124,7 +128,7 @@ def backtest_ticker(ticker: str, df: pd.DataFrame, cfg: Settings, bench_ret60: p
             i += 1
             continue
         m_ok = True if mk is None else bool(long_ok[i] if direction == "LONG" else short_ok[i])
-        if riskguard.quality_reject(adx[i], atr[i], c[i], direction, cfg, m_ok):
+        if riskguard.quality_reject(adx[i], atr[i], c[i], direction, cfg, m_ok, weekly[i]):
             i += 1
             continue
         s = 1 if direction == "LONG" else -1
@@ -172,7 +176,12 @@ VARIANTS = [
     ("Wyjście przy zepsutej tezie", False, False),
     ("Trailing + teza", False, False),
     ("Stały TP bez tezy", False, False),
+    ("Potwierdzenie tygodniowe", False, False),
+    ("Bez potwierdzenia tygodniowego", False, False),
 ]
+# filtr trendu tygodniowego: włączany przez sito tylko, gdy na historii stabilnie pomaga
+WEEKLY_VARIANTS = {"Potwierdzenie tygodniowe": {"weekly_filter": True},
+                   "Bez potwierdzenia tygodniowego": {"weekly_filter": False}}
 # warianty wyjścia z pozycji: zmienione ustawienia względem obecnych
 EXIT_VARIANTS = {
     "Trailing stop": {"exit_mode": "trail", "thesis_exit": False},
@@ -186,7 +195,9 @@ FLAGS = {"Tylko w trendzie": "TREND_FILTER=true",
          "Trailing stop": "EXIT_MODE=trail i THESIS_EXIT=false",
          "Wyjście przy zepsutej tezie": "EXIT_MODE=fixed i THESIS_EXIT=true",
          "Trailing + teza": "EXIT_MODE=trail i THESIS_EXIT=true",
-         "Stały TP bez tezy": "EXIT_MODE=fixed i THESIS_EXIT=false"}
+         "Stały TP bez tezy": "EXIT_MODE=fixed i THESIS_EXIT=false",
+         "Potwierdzenie tygodniowe": "WEEKLY_FILTER=true",
+         "Bez potwierdzenia tygodniowego": "WEEKLY_FILTER=false"}
 
 
 def compare_variants(frames: dict[str, pd.DataFrame], universe: dict[str, str], benches: dict[str, str],
@@ -208,6 +219,10 @@ def compare_variants(frames: dict[str, pd.DataFrame], universe: dict[str, str], 
         c = loose if name == "Poprzednie luźne zasady" else cfg
         if name in EXIT_VARIANTS:
             c = dataclasses.replace(cfg, **EXIT_VARIANTS[name])
+        if name in WEEKLY_VARIANTS:
+            if all(getattr(cfg, k) == v for k, v in WEEKLY_VARIANTS[name].items()):
+                continue  # to jest obecna strategia
+            c = dataclasses.replace(cfg, **WEEKLY_VARIANTS[name])
         trades: list[Trade] = []
         for t, m in universe.items():
             if t in frames and len(frames[t]) >= 260:
@@ -273,6 +288,19 @@ def verdict(res: dict[str, dict], min_gain_r: float = 0.03, min_trades: int = 30
         if gain >= min_gain_r and halves_ok and dd_ok and gain > best_gain:
             best, best_gain = name, gain
     return best
+
+
+def choose_weekly(frames: dict[str, pd.DataFrame], universe: dict[str, str], benches: dict[str, str],
+                  cfg: Settings) -> tuple[dict | None, str]:
+    """Czy filtr trendu tygodniowego pomaga? Włącza/wyłącza tylko przy stabilnej przewadze w obu połowach historii."""
+    res = compare_variants(frames, universe, benches, cfg, names=list(WEEKLY_VARIANTS))
+    best = verdict(res)
+    base = res.get("Obecna strategia", {})
+    state = "włączone" if cfg.weekly_filter else "wyłączone"
+    if best is None:
+        return None, f"potwierdzenie tygodniowe bez zmian ({state}; {base.get('sredni_R', 0):+.3f} R na transakcję)"
+    gain = res[best]["sredni_R"] - base.get("sredni_R", 0)
+    return dict(WEEKLY_VARIANTS[best]), f"{best} ({gain:+.3f} R na transakcję, przewaga w obu połowach historii)"
 
 
 def choose_exit(frames: dict[str, pd.DataFrame], universe: dict[str, str], benches: dict[str, str],
