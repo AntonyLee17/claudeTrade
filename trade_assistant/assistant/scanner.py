@@ -158,7 +158,7 @@ def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: 
                             "score"))
             continue
         q = riskguard.quality_check(float(last["adx"]), float(last["atr"]), float(last["Close"]), direction, cfg, m_ok,
-                                    float(last.get("weekly", np.nan)))
+                                    float(last.get("weekly", np.nan)), risk.cost_pct(cfg, market, ticker))
         if q is None and (market, direction) in blocked:
             q = ("sito", f"sito zablokowało {direction} na tym rynku (seria strat)")
         if q:
@@ -262,6 +262,8 @@ def scan(cfg: Settings, frames: dict[str, pd.DataFrame] | None = None, analyst: 
                                                                     sig.price * rate, sig.stop_loss * rate)
             sig.reasons.append(f"wielkość pozycji ×{q_mult:g} ({why})")
         sig.risk_mult = q_mult
+        stop_pct = abs(sig.price - sig.stop_loss) / sig.price * 100 if sig.price else 0
+        sig.reasons.append(f"koszt XTB ~{riskguard.cost_r(risk.cost_pct(cfg, sig.market, sig.ticker), stop_pct):.2f} R")
         sig.hold = hold.text(hold.estimate(cfg, sig.market, sig.direction, sig.final_score),
                              exit_params_max_hold(cfg))
         if earn.get(sig.ticker):

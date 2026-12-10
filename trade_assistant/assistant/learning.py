@@ -32,13 +32,14 @@ KNOBS = {
     "score": ("signal_threshold", 5, 55, 80, True),
     "adx": ("min_adx", 2, 14, 30, True),
     "stop": ("max_stop_pct", 1, 5, 12, False),
+    "cost": ("max_cost_r", 0.05, 0.1, 0.4, False),
 }
-NAMES = {"score": "próg oceny", "adx": "minimalny ADX", "stop": "maks. odległość stopa (%)",
+NAMES = {"score": "próg oceny", "adx": "minimalny ADX", "stop": "maks. odległość stopa (%)", "cost": "maks. koszt (R)",
          "market": "filtr kierunku rynku"}
 CODE_NAMES = {"score": "za niska ocena", "adx": "słaby trend", "stop": "za duża zmienność",
               "market": "pod prąd indeksu", "news": "newsy przeciw", "limit": "limity portfela",
               "sito": "grupa zablokowana przez sito", "ml": "za mała szansa wg modelu ML",
-              "earnings": "tuż przed wynikami kwartalnymi", "weekly": "brak potwierdzenia tygodniowego"}
+              "earnings": "tuż przed wynikami kwartalnymi", "cost": "koszty zjadają zysk", "weekly": "brak potwierdzenia tygodniowego"}
 
 MIN_SHADOWS = 20  # tyle rozliczonych cieni danego filtra, zanim go poluzujemy
 MIN_EDGE = 15  # tyle słabych transakcji tuż nad progiem, zanim go zaostrzymy
@@ -144,6 +145,10 @@ def learn(cfg: Settings, positions, shadows, today: str | None = None) -> tuple[
             edge = [e for e in after(passed, key) if abs(e.score) < cur + 10]
         elif key == "adx":
             edge = [e for e in after(passed, key) if e.adx is not None and e.adx < cur + 5]
+        elif key == "cost":
+            from .risk import cost_pct as _cp
+            edge = [e for e in after(passed, key)
+                    if e.stop_pct and _cp(cfg, e.market, e.ticker) / e.stop_pct > cur - 0.05]
         else:
             edge = [e for e in after(passed, key) if e.stop_pct > cur - 2]
         edge_r = [e.r_multiple for e in edge][-WINDOW:]
@@ -200,7 +205,9 @@ BOOT_GRID = {
     "min_adx": [14, 16, 18, 20, 22, 24, 26, 28, 30],
     "max_stop_pct": [5, 6, 7, 8, 9, 10, 11, 12],
     "market_filter": [True, False],
+    "max_cost_r": [0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0],
 }
+BOOT_VERSION = 2  # 2: filtr kosztów - start na historii uruchamia się jeszcze raz
 BOOT_MIN_N = 150  # tyle historycznych transakcji musi przejść sito, żeby wynik był wiarygodny
 BOOT_MIN_HALF = 50
 BOOT_GAIN = 0.03  # wymagana poprawa w R na transakcję (w całości; w każdej połowie co najmniej połowa tego)
@@ -222,6 +229,9 @@ def bootstrap(cfg: Settings, hist) -> tuple[dict, list[str]]:
     stop = df["zmienność"].to_numpy() * eff.atr_stop_mult
     mok = df["zgodny_z_rynkiem"].to_numpy() > 0.5
     score = df["abs_score"].to_numpy()
+    from .risk import cost_pct as _cp
+    cost = np.array([_cp(cfg, m) for m in df["market"].astype(str)]) if "market" in df else np.zeros(len(df))
+    costr = np.where(stop > 0, cost / np.where(stop > 0, stop, 1), 0.0)
     r = df["r"].to_numpy(dtype=float)
     dates = pd.to_datetime(df["date"]).to_numpy()
     first = dates < np.sort(dates)[len(dates) // 2]
@@ -230,6 +240,8 @@ def bootstrap(cfg: Settings, hist) -> tuple[dict, list[str]]:
         m = (score >= p["signal_threshold"]) & (adx >= p["min_adx"]) & (stop <= p["max_stop_pct"])
         if p["market_filter"]:
             m &= mok
+        if p.get("max_cost_r"):
+            m &= costr <= p["max_cost_r"]
         h1, h2 = m & first, m & ~first
         if m.sum() < BOOT_MIN_N or h1.sum() < BOOT_MIN_HALF or h2.sum() < BOOT_MIN_HALF:
             return None
@@ -255,7 +267,7 @@ def bootstrap(cfg: Settings, hist) -> tuple[dict, list[str]]:
     changes = []
     b0, b1 = stats(start), stats(cur)
     names = {"signal_threshold": "próg oceny", "min_adx": "minimalny ADX", "max_stop_pct": "maks. stop (%)",
-             "market_filter": "filtr rynku"}
+             "market_filter": "filtr rynku", "max_cost_r": "maks. koszt (R; 0 = bez filtra)"}
     for k in BOOT_GRID:
         if cur[k] != start[k]:
             fmt = (lambda v: "wł." if v else "wył.") if k == "market_filter" else (lambda v: f"{v:g}")
@@ -270,7 +282,7 @@ def apply_bootstrap(cfg: Settings, hist, today: str | None = None) -> list[str]:
     if not cfg.learning:
         return []
     state = load_state(cfg)
-    if state.get("bootstrap"):
+    if state.get("bootstrap") and state.get("bootstrap_v", 1) >= BOOT_VERSION:
         return []
     today = today or datetime.now().strftime("%Y-%m-%d")
     values, changes = bootstrap(cfg, hist)
@@ -282,6 +294,7 @@ def apply_bootstrap(cfg: Settings, hist, today: str | None = None) -> list[str]:
     if "market_filter" in values:
         since["market"] = today
     state["bootstrap"] = today
+    state["bootstrap_v"] = BOOT_VERSION
     txt = "start na historii: " + ("; ".join(changes) if changes else "obecne ustawienia sita są najlepsze")
     state.setdefault("history", []).append({"data": today, "zmiana": txt})
     save_state(cfg, state)
@@ -295,6 +308,7 @@ def summary_line(cfg: Settings) -> str:
     st = load_state(cfg)
     e = effective(cfg, st)
     txt = (f"Sito: ocena ≥ {e.signal_threshold:g} · ADX ≥ {e.min_adx:g} · stop ≤ {e.max_stop_pct:g}% · "
+           + (f"koszt ≤ {e.max_cost_r:g} R · " if e.max_cost_r else "") +
            f"filtr rynku {'wł.' if e.market_filter else 'wył.'}")
     if st.get("blocked"):
         txt += " · zablokowane: " + ", ".join(f"{d} {m}" for m, d in st["blocked"])

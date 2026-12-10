@@ -274,6 +274,10 @@ Aktualizacja **nie rusza** Twojego `.env`, dziennika ani folderu `output/`. Wył
 - **Prawdziwe koszty XTB.** Wyniki w dzienniku, backteście i nauce modelu liczą koszt zależny od rynku:
   GPW ok. 0,2%, USA i Niemcy ok. 1,2% (przewalutowanie PLN ok. 0,5% w każdą stronę + spread). Dzięki temu bot nie uczy się
   na zbyt różowych wynikach (`COST_PL`, `COST_US`, `COST_DE`).
+- **Filtr kosztów.** Koszt liczony w jednostkach ryzyka: koszt % / odległość Stop Loss %. Przy koncie w PLN akcja z USA
+  ze stopem 3% kosztuje ok. 0,4 R na transakcję - to zjada całą przewagę strategii. Bot odrzuca sygnały droższe niż
+  `MAX_COST_R` (0,2 R), więc zostają GPW i spółki o szerszym ruchu. Sito koryguje próg (0,1–0,4) na historii
+  i na wynikach odrzuconych sygnałów. W uzasadnieniu sygnału: „koszt XTB ~0,12 R”.
 - **Wyniki kwartalne.** Bot nie otwiera pozycji na 5 dni przed publikacją wyników (`EARNINGS_BLOCK_DAYS`) i ostrzega
   w Telegramie, gdy otwarta pozycja ma wyniki za 2 dni lub mniej. Daty: Finnhub (USA, z kluczem) albo Yahoo.
 - **Limit sektora.** Najwyżej 2 pozycje z jednej branży (`MAX_PER_SECTOR`), np. nie cztery spółki technologiczne naraz.

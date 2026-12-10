@@ -98,6 +98,8 @@ class Settings:
     cost_pl: float = _env("COST_PL", 0.2)
     cost_us: float = _env("COST_US", 1.2)
     cost_de: float = _env("COST_DE", 1.2)
+    # filtr kosztów: bez sygnału, gdy koszt transakcji zjadłby więcej niż tyle R (koszt % / odległość stopa %)
+    max_cost_r: float = _env("MAX_COST_R", 0.2)  # 0 = bez filtra; sito samo koryguje (0.1-0.4)
     # --- Ceny na żywo co do sekundy (spółki z USA, assistant/live.py) - darmowy klucz z finnhub.io ---
     finnhub_key: str = _env("FINNHUB_KEY", "")
     live_alerts: bool = _env("LIVE_ALERTS", True)  # Telegram od razu, gdy cena dotknie SL/TP otwartej pozycji

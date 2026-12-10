@@ -39,7 +39,8 @@ def market_allows(market: pd.DataFrame | None, direction: str, when=None) -> boo
 
 
 def quality_check(adx: float, atr: float, price: float, direction: str, cfg: Settings,
-                  market_ok: bool = True, weekly: float | None = None) -> tuple[str, str] | None:
+                  market_ok: bool = True, weekly: float | None = None,
+                  cost_pct: float = 0.0) -> tuple[str, str] | None:
     """(kod, powód) odrzucenia albo None, gdy sygnał jest wystarczająco dobry.
     Kody: adx / stop / market - po nich sito (learning.py) uczy się, czy odrzucanie się opłaca."""
     if cfg.min_adx and not (adx >= cfg.min_adx):
@@ -47,6 +48,10 @@ def quality_check(adx: float, atr: float, price: float, direction: str, cfg: Set
     stop_pct = atr * cfg.atr_stop_mult / price * 100 if price else np.inf
     if stop_pct > cfg.max_stop_pct:
         return "stop", f"za duża zmienność (stop {stop_pct:.1f}% > {cfg.max_stop_pct:g}%)"
+    cr = cost_r(cost_pct, stop_pct)
+    if cfg.max_cost_r and cr > cfg.max_cost_r:
+        return "cost", (f"koszty XTB zjadłyby {cr:.2f} R (koszt {cost_pct:g}% przy stopie {stop_pct:.1f}%) - "
+                        f"za mały ruch względem kosztów")
     if cfg.market_filter and not market_ok:
         return "market", "indeks w bessie - bez LONG" if direction == "LONG" else "indeks w silnej hossie - bez SHORT"
     if cfg.weekly_filter and weekly is not None and weekly == weekly and \
@@ -55,10 +60,15 @@ def quality_check(adx: float, atr: float, price: float, direction: str, cfg: Set
     return None
 
 
+def cost_r(cost_pct: float, stop_pct: float) -> float:
+    """Koszt transakcji w jednostkach ryzyka: ile R zjada prowizja/spread/przewalutowanie."""
+    return float(cost_pct) / stop_pct if stop_pct and stop_pct > 0 else 0.0
+
+
 def quality_reject(adx: float, atr: float, price: float, direction: str, cfg: Settings,
-                   market_ok: bool = True, weekly: float | None = None) -> str | None:
+                   market_ok: bool = True, weekly: float | None = None, cost_pct: float = 0.0) -> str | None:
     """Sam powód odrzucenia (tekst) albo None."""
-    r = quality_check(adx, atr, price, direction, cfg, market_ok, weekly)
+    r = quality_check(adx, atr, price, direction, cfg, market_ok, weekly, cost_pct)
     return r[1] if r else None
 
 

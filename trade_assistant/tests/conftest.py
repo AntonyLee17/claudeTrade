@@ -1,8 +1,12 @@
 """Testy nie łączą się z internetem: kalendarz wyników i sektory zwracają "brak danych"."""
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
+
+# dane syntetyczne mają małą zmienność - filtr kosztów (osobne testy) wyciąłby wszystkie sygnały
+os.environ.setdefault("MAX_COST_R", "0")
 
 import pytest
 
