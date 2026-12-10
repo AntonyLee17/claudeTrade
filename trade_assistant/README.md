@@ -269,6 +269,18 @@ Od razu: napisz do bota `/aktualizuj` (albo po prostu „aktualizuj”).
 
 Aktualizacja **nie rusza** Twojego `.env`, dziennika ani folderu `output/`. Wyłączenie: `AUTO_UPDATE=false` w `.env`.
 
+## Kopia zapasowa pamięci bota
+
+Cała wiedza bota (dziennik pozycji, sito, model ML) leży w `output/`. Aktualizacje jej nie ruszają, ale dysk może paść,
+a folder można przez pomyłkę usunąć. Dlatego bot **raz dziennie** pakuje `output/` do pliku
+`claudeTrade_RRRR-MM-DD.zip` **poza folderem bota**: domyślnie w `OneDrive\claudeTrade_kopie` (kopia trafia też do chmury),
+a bez OneDrive w `Dokumenty\claudeTrade_kopie`. Trzyma 30 ostatnich kopii (`BACKUP_KEEP`), inny folder: `BACKUP_DIR`.
+
+- Telegram: `/kopia` pokazuje, gdzie są kopie; `/kopia teraz` robi kopię od razu.
+- Komputer: `python main.py kopia`.
+- **Przywracanie:** wyłącz bota (⏻ w panelu) i w folderze bota uruchom `python main.py przywroc`.
+  Bot wgra najnowszą kopię, a obecny `output/` odłoży obok jako `output_przed_przywroceniem_...`.
+
 ## Ochrona przed fake newsami
 
 Bot nie wierzy pojedynczym nagłówkom:
