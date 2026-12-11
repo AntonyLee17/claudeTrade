@@ -106,3 +106,57 @@ def test_level_variants_stop_on_profit_below_tp():
     vs = backtest.level_variants(cfg())
     assert all(v["be_trigger_r"] < v["reward_risk"] for v in vs)
     assert any(v["be_trigger_r"] for v in vs) and len(vs) == len({tuple(sorted(v.items())) for v in vs})
+
+
+def test_target_cut_picks_lowest_threshold_reaching_target():
+    import numpy as np
+    from assistant import ml
+
+    rng = np.random.default_rng(0)
+    p = rng.uniform(0, 1, 2000)
+    win = rng.random(2000) < 0.2 + 0.5 * p  # im wyższa szansa wg modelu, tym częściej wygrana
+    r = np.where(win, 2.0, -1.0)
+    cut = ml._target_cut(p, r, 50)
+    assert cut is not None
+    sel = r[p >= cut]
+    assert (sel > 0).mean() >= 0.5 + ml.TARGET_MARGIN / 100 and sel.mean() > 0
+    # niższy próg z siatki już nie spełnia celu (bierzemy najwięcej sygnałów, jakie się da)
+    lower = r[p >= np.quantile(p, max(0.0, (p < cut).mean() - 0.05))]
+    assert (lower > 0).mean() < 0.5 + ml.TARGET_MARGIN / 100 or len(lower) == len(sel)
+
+
+def test_target_cut_none_when_unreachable_without_loss():
+    import numpy as np
+    from assistant import ml
+
+    rng = np.random.default_rng(1)
+    p = rng.uniform(0, 1, 500)
+    r = np.where(rng.random(500) < 0.3, 2.0, -1.0)  # model nic nie wie
+    assert ml._target_cut(p, r, 60) is None
+    assert ml._target_cut(p, r, 0) is None
+
+
+def test_train_reports_model_target(tmp_path):
+    import numpy as np
+    import pandas as pd
+    from assistant import ml
+
+    rng = np.random.default_rng(3)
+    n = 3000
+    X = rng.normal(size=(n, len(ml.FEATURES)))
+    pw = 1 / (1 + np.exp(-(X[:, 0] * 1.5 - 0.6)))
+    r = np.where(rng.random(n) < pw, 2.0, -1.0)
+    df = pd.DataFrame(X, columns=ml.FEATURES)
+    df.insert(0, "r", r)
+    df.insert(0, "abs_score", 90.0)
+    df.insert(0, "market", "us")
+    df.insert(0, "date", pd.bdate_range("2016-01-01", periods=n).astype(str))
+    c = cfg(output_dir=str(tmp_path), target_win_rate=50.0, signal_threshold=45, min_adx=0,
+            max_stop_pct=1e9, market_filter=False)
+    m = ml.train(df, c)
+    assert "cel_modelu" in m.metrics
+    if m.metrics["cel_modelu"].startswith("cel 50% osiągnięty"):
+        assert m.metrics["trafnosc_model_%"] >= 50
+    m0 = ml.train(df, cfg(output_dir=str(tmp_path), target_win_rate=0, signal_threshold=45, min_adx=0,
+                          max_stop_pct=1e9, market_filter=False))
+    assert "cel_modelu" not in m0.metrics

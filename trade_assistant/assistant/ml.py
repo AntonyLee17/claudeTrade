@@ -218,6 +218,25 @@ def _choose_cut(p: np.ndarray, r: np.ndarray, min_share: float = 0.15) -> float:
     return best
 
 
+TARGET_MARGIN = 3.0  # zapas na walidacji (pkt %), bo na nowych danych skuteczność zwykle trochę spada
+
+
+def _target_cut(p: np.ndarray, r: np.ndarray, target: float, min_n: int = 20) -> float | None:
+    """Najniższy próg (najwięcej sygnałów), przy którym na walidacji skuteczność >= target %, a średni wynik jest
+    dodatni i nie gorszy niż bez modelu. None = takiego progu nie ma."""
+    if not target or len(r) < min_n:
+        return None
+    base = float(r.mean())
+    for q in np.linspace(0, 0.9, 37):
+        cut = float(np.quantile(p, q))
+        sel = r[p >= cut]
+        if len(sel) < min_n:
+            break
+        if (sel > 0).mean() * 100 >= target + TARGET_MARGIN and sel.mean() > 0 and sel.mean() >= base:
+            return cut
+    return None
+
+
 def filter_mask(data: pd.DataFrame, cfg: Settings) -> np.ndarray:
     """Które przykłady przeszłyby filtry bota (próg oceny, ADX, stop, kierunek rynku, koszty XTB) -
     model ocenia się na tych samych sygnałach, które bot naprawdę by rozważał."""
@@ -260,23 +279,47 @@ def train(data: pd.DataFrame, cfg: Settings, weights: np.ndarray | None = None) 
         m = fit(X[tr], y[tr], w_all[tr])
         fm = filter_mask(data, cfg)  # model działa tylko na sygnałach, które przeszły filtry bota
         va_f = va & fm if (va & fm).sum() >= 30 else va
-        cut = _choose_cut(m.prob(X[va_f]), r[va_f])
+        p_va = m.prob(X[va_f])
+        cut = _choose_cut(p_va, r[va_f])
         p_te = m.prob(X[te])
         base_mask = fm[te]  # co wzięłaby obecna strategia (próg + filtry jakości + koszty)
         if not base_mask.any():
             base_mask = data.loc[te, "abs_score"].to_numpy() >= cfg.signal_threshold
-        sel = (p_te >= cut) & base_mask
         base_r = float(r[te][base_mask].mean()) if base_mask.any() else float(r[te].mean())
+
+        def check(c: float, min_n: int) -> tuple[bool, np.ndarray]:
+            sel_ = (p_te >= c) & base_mask
+            ok = bool(sel_.sum() >= min_n and r[te][sel_].mean() > 0 and r[te][sel_].mean() >= base_r + 0.05)
+            return ok, sel_
+
+        auc_te = auc(y[te], p_te)
+        use, sel = check(cut, 40)
+        use = use and auc_te > 0.52
+        # cel skuteczności: próg modelu wybrany na walidacji tak, żeby wygrywać >= TARGET_WIN_RATE %
+        target = getattr(cfg, "target_win_rate", 0) or 0
+        t_cut = _target_cut(p_va, r[va_f], target) if target else None
+        if target:
+            t_note = "na walidacji nieosiągalny bez straty" if t_cut is None else "na teście skuteczność spadła poniżej celu"
+            if t_cut is not None and t_cut != cut:
+                t_ok, t_sel = check(t_cut, 30)
+                t_win = float((r[te][t_sel] > 0).mean() * 100) if t_sel.any() else 0.0
+                if t_ok and auc_te > 0.52 and t_win >= target:
+                    cut, sel, use = t_cut, t_sel, True
+                t_note = f"próg dobrany pod cel dał na teście {t_win:.1f}% przy {int(t_sel.sum())} transakcjach"
+            win_now = float((r[te][sel] > 0).mean() * 100) if sel.any() else 0.0
+            if use and win_now >= target:
+                metrics["cel_modelu"] = f"cel {target:g}% osiągnięty na teście ({win_now:.1f}% wygranych)"
+            else:
+                metrics["cel_modelu"] = f"cel {target:g}% nieosiągnięty ({t_note}); zostaje próg najlepszego wyniku"
         sel_r = float(r[te][sel].mean()) if sel.any() else float("nan")
         metrics.update({
-            "auc_test": round(auc(y[te], p_te), 3),
+            "auc_test": round(auc_te, 3),
             "strategia_R": round(base_r, 3), "strategia_n": int(base_mask.sum()),
             "strategia_win_%": round(float((r[te][base_mask] > 0).mean() * 100), 1) if base_mask.any() else None,
             "model_R": round(sel_r, 3) if sel.any() else None, "model_n": int(sel.sum()),
             "wszystkie_R": round(float(r[te].mean()), 3),
             "trafnosc_model_%": round(float((r[te][sel] > 0).mean() * 100), 1) if sel.any() else None,
         })
-        use = bool(sel.sum() >= 40 and sel_r > 0 and sel_r >= base_r + 0.05 and metrics["auc_test"] > 0.52)
     else:
         metrics["uwaga"] = "za mało danych do rzetelnego testu"
     final = fit(X, y, w_all)  # ostateczny model na wszystkich danych, z progiem wybranym na walidacji
@@ -370,6 +413,8 @@ def describe(cfg: Settings, model: Model | None = None) -> str:
         lines.append("Uwaga: " + mt["uwaga"])
     if mt.get("wyjscie"):
         lines.append("Wybór na historii: " + mt["wyjscie"])
+    if mt.get("cel_modelu"):
+        lines.append("🎯 Model: " + mt["cel_modelu"])
     if mt.get("poziomy"):
         lines.append("🎯 " + mt["poziomy"] + " (szczegóły: /skutecznosc)")
     if mt.get("sito"):
