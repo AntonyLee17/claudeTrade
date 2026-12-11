@@ -12,6 +12,22 @@ from . import journal, learning, ml
 from .config import Settings
 
 
+def sieve_changes(history: list[dict], since: str) -> list[str]:
+    """Zmiany sita od danego dnia: bez wpisów, które niczego nie zmieniły, bez powtórzeń, najnowsza na końcu."""
+    out: list[str] = []
+    for h in history:
+        if str(h.get("data", "")) < since:
+            continue
+        txt = str(h.get("zmiana", "")).strip()
+        txt = txt.removeprefix("start na historii: ")
+        if not txt or "obecne ustawienia sita są najlepsze" in txt or "bez zmian" in txt:
+            continue
+        if txt in out:
+            out.remove(txt)
+        out.append(txt)
+    return out
+
+
 def week_text(cfg: Settings, today: date | None = None) -> str:
     today = today or date.today()
     start = today - timedelta(days=6)
@@ -45,8 +61,8 @@ def week_text(cfg: Settings, today: date | None = None) -> str:
             lines.append(f"(do wiarygodnej oceny potrzeba ok. 50 zamkniętych - jest {len(all_closed)})")
 
     if cfg.learning:
-        hist = [h for h in learning.load_state(cfg).get("history", []) if str(h.get("data", "")) >= start.isoformat()]
-        lines.append("\n🧠 Sito w tym tygodniu: " + ("; ".join(h["zmiana"] for h in hist) if hist else "bez zmian"))
+        changes = sieve_changes(learning.load_state(cfg).get("history", []), start.isoformat())
+        lines.append("\n🧠 Sito w tym tygodniu: " + ("\n" + "\n".join(f"• {c}" for c in changes) if changes else "bez zmian"))
         lines.append(learning.summary_line(cfg))
     if cfg.ml:
         lines.append(ml.summary_line(cfg))

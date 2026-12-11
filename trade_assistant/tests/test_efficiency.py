@@ -277,3 +277,16 @@ def test_bootstrap_cost_knob(tmp_path):
     assert learning.apply_bootstrap(c, hist)
     assert learning.load_state(c)["bootstrap_v"] == learning.BOOT_VERSION
     assert learning.apply_bootstrap(c, hist) == []
+
+
+def test_weekly_report_sieve_changes_clean():
+    from assistant import report
+
+    hist = [{"data": "2026-12-01", "zmiana": "minimalny ADX: 18 → 20"},
+            {"data": "2026-12-07", "zmiana": "start na historii: obecne ustawienia sita są najlepsze"},
+            {"data": "2026-12-08", "zmiana": "start na historii: obecne ustawienia sita są najlepsze"},
+            {"data": "2026-12-09", "zmiana": "start na historii: minimalny ADX: 20 → 28"},
+            {"data": "2026-12-10", "zmiana": "potwierdzenie tygodniowe bez zmian"},
+            {"data": "2026-12-10", "zmiana": "start na historii: minimalny ADX: 28 → 26"}]
+    assert report.sieve_changes(hist, "2026-12-05") == ["minimalny ADX: 20 → 28", "minimalny ADX: 28 → 26"]
+    assert report.sieve_changes(hist[1:3], "2026-12-05") == []
